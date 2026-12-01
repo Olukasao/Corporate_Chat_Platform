@@ -8,7 +8,7 @@ const TRANSPORTES = new Set(["udp", "tcp"]);
 const RE_HOST = /^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 const RE_RAMAL = /^[0-9]{1,20}$/;
 const RE_USUARIO_SIP = /^[A-Za-z0-9._+-]{1,64}$/;
-const RESULTADOS = new Set(["atendida", "nao_atendida", "rejeitada", "falhou"]);
+const RESULTADOS = new Set(["atendida", "nao_atendida", "rejeitada", "falhou", "nao_perturbe"]);
 
 export function chaveDeCifra(env = process.env) {
   const bruta = String(env.PHONE_SECRET_KEY || "").trim();
