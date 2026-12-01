@@ -16674,10 +16674,11 @@ route.post("/admin/workspace/desmutar", authMiddleware, requireAdmin, async (req
     try {
         const usuarioId = Number(req.body?.usuario_id);
         if (!Number.isInteger(usuarioId) || usuarioId <= 0) return res.status(400).json({ error: "Dados inválidos." });
+        const nivel = Math.max(10, Math.min(100, Math.trunc(Number(req.body?.nivel)) || 100));
         const empresaId = req.admin.empresa_id;
         if (!listarWorkspace(empresaId).some((o) => o.usuario_id === usuarioId)) return res.status(404).json({ error: "Essa pessoa não está com o Workspace aberto agora." });
-        req.app.get("io")?.to(`user_${usuarioId}`).emit("workspace:desmutar", { por: req.admin.nome || "" });
-        console.log(`[WORKSPACE] ${req.admin.nome} pediu para desmutar o Workspace do usuário ${usuarioId}.`);
+        req.app.get("io")?.to(`user_${usuarioId}`).emit("workspace:desmutar", { por: req.admin.nome || "", nivel });
+        console.log(`[WORKSPACE] ${req.admin.nome} pediu para desmutar o Workspace do usuário ${usuarioId} (volume até ${nivel}%).`);
         res.json({ ok: true });
     } catch (err) {
         console.error("Erro ao pedir para desmutar o Workspace:", err);
