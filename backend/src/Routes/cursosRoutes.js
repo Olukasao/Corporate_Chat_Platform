@@ -1129,6 +1129,61 @@ admin.get("/cursos/:id/alunos", rota(async (req, res) => {
        FROM cursos_matriculas m JOIN usuarios u ON u.id = m.usuario_id LEFT JOIN setores s ON s.id = u.setor_id WHERE m.curso_id = ? ORDER BY u.nome`, [c.id]);
   res.json({ alunos: rows.map((r) => ({ ...r, progresso: total[0].n ? Math.round((r.feitas / total[0].n) * 100) : 0, atrasado: !r.concluido_em && !!r.prazo_em && new Date(r.prazo_em) < new Date(dia(agora())) })) });
 }));
+// Quem leu o curso e onde parou: junta quem está matriculado com quem já abriu alguma aula (mesmo sem matrícula).
+admin.get("/cursos/:id/leitura", rota(async (req, res) => {
+  const c = await cursoEditavel(req);
+  const aulas = await aulasDoCurso(c.id);
+  const [prog] = await db.query(
+    `SELECT p.usuario_id, p.aula_id, p.segundos, p.concluida_em, p.atualizado_em FROM cursos_progresso p WHERE p.curso_id = ?`, [c.id]);
+  const [mats] = await db.query(
+    `SELECT m.usuario_id, m.obrigatorio, m.prazo_em, m.concluido_em, m.ultimo_acesso FROM cursos_matriculas m WHERE m.curso_id = ?`, [c.id]);
+  const ids = [...new Set([...prog.map((r) => r.usuario_id), ...mats.map((r) => r.usuario_id)])];
+  if (!ids.length) return res.json({ totalAulas: aulas.length, leitores: [] });
+  const [users] = await db.query(
+    "SELECT u.id, u.nome, s.nome AS setor FROM usuarios u LEFT JOIN setores s ON s.id = u.setor_id WHERE u.empresa_id = ? AND u.deletado_em IS NULL AND u.id IN (?)", [req.user.empresa_id, ids]);
+  const titulo = new Map(aulas.map((a) => [a.id, a.titulo]));
+  const ordem = new Map(aulas.map((a, i) => [a.id, i]));
+  const leitores = users.map((u) => {
+    const meus = prog.filter((r) => r.usuario_id === u.id && ordem.has(r.aula_id));
+    const mat = mats.find((m) => m.usuario_id === u.id);
+    const recente = [...meus].sort((a, b) => new Date(b.atualizado_em) - new Date(a.atualizado_em))[0];
+    const feitas = meus.filter((r) => r.concluida_em).length;
+    const iniciadas = meus.length;
+    const ultimo = recente ? new Date(Math.max(new Date(recente.atualizado_em), mat?.ultimo_acesso ? new Date(mat.ultimo_acesso) : 0)).toISOString() : (mat?.ultimo_acesso ? new Date(mat.ultimo_acesso).toISOString() : null);
+    const concluido = !!mat?.concluido_em || (aulas.length > 0 && feitas >= aulas.length);
+    return {
+      usuario_id: u.id, nome: u.nome, setor: u.setor, matriculado: !!mat, obrigatorio: mat?.obrigatorio ? 1 : 0, prazo_em: mat?.prazo_em ?? null,
+      situacao: concluido ? "concluido" : iniciadas ? "lendo" : "nao_abriu",
+      iniciadas, feitas, progresso: aulas.length ? Math.round((feitas / aulas.length) * 100) : 0,
+      segundos: meus.reduce((t, r) => t + Number(r.segundos || 0), 0),
+      ultimo_acesso: ultimo,
+      parou_aula_id: recente?.aula_id ?? null, parou_aula: recente ? titulo.get(recente.aula_id) : null, parou_aula_numero: recente ? ordem.get(recente.aula_id) + 1 : null,
+      parou_concluida: recente ? !!recente.concluida_em : null,
+    };
+  }).sort((a, b) => String(b.ultimo_acesso || "").localeCompare(String(a.ultimo_acesso || "")) || a.nome.localeCompare(b.nome, "pt-BR"));
+  res.json({ totalAulas: aulas.length, leitores });
+}));
+// Detalhe de uma pessoa neste curso: situação de cada aula.
+admin.get("/cursos/:id/leitura/:uid", rota(async (req, res) => {
+  const c = await cursoEditavel(req);
+  const uid = idParam(req.params.uid);
+  const [[u]] = await db.query("SELECT u.id, u.nome FROM usuarios u WHERE u.id = ? AND u.empresa_id = ?", [uid, req.user.empresa_id]);
+  if (!u) falha(404, "Funcionário não encontrado.");
+  const aulas = await aulasDoCurso(c.id);
+  const [prog] = await db.query("SELECT aula_id, segundos, concluida_em, atualizado_em FROM cursos_progresso WHERE usuario_id = ? AND curso_id = ?", [uid, c.id]);
+  const porAula = new Map(prog.map((r) => [r.aula_id, r]));
+  const [mods] = await db.query("SELECT id, titulo FROM cursos_modulos WHERE curso_id = ?", [c.id]);
+  const modulo = new Map(mods.map((m) => [m.id, m.titulo]));
+  res.json({
+    aluno: u,
+    aulas: aulas.map((a, i) => {
+      const r = porAula.get(a.id);
+      return { id: a.id, numero: i + 1, titulo: a.titulo, modulo: modulo.get(a.modulo_id) ?? "", tipo: a.tipo,
+        situacao: r?.concluida_em ? "concluida" : r ? "lendo" : "nao_abriu", segundos: r ? Number(r.segundos || 0) : 0,
+        concluida_em: r?.concluida_em ?? null, atualizado_em: r?.atualizado_em ?? null };
+    }),
+  });
+}));
 admin.post("/cursos/:id/matriculas", rota(async (req, res) => {
   const c = await cursoEditavel(req);
   const ids = (Array.isArray(req.body?.usuarioIds) ? req.body.usuarioIds : []).map(Number).filter(Number.isInteger).slice(0, 500);
