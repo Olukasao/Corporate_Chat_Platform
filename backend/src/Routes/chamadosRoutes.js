@@ -35,6 +35,31 @@ export function criarRotasChamados({ auth = authMiddleware, servico = criarServi
         }
     });
 
+    // "Notificar equipe" numa troca de Wi-Fi: o administrador manda o aviso para todo mundo que está online agora.
+    const ultimaTrocaWifi = new Map();
+    router.post("/wifi/notificar", async (req, res) => {
+        try {
+            if (req.user.perfil !== "admin") return res.status(403).json({ error: "Só administradores notificam a equipe." });
+            const id = String(req.body?.id || "").trim().slice(0, 60);
+            if (!id) return res.status(400).json({ error: "Dados inválidos." });
+            const chave = `${req.user.empresa_id}:${id}`;
+            if (Date.now() - (ultimaTrocaWifi.get(chave) || 0) < 60_000) return res.status(429).json({ error: "Esta troca acabou de ser enviada. Espere 1 minuto para enviar de novo." });
+            const alvo = (await trocasWifi.listar(7 * 24)).find((t) => t.id === id);
+            if (!alvo) return res.status(404).json({ error: "Troca não encontrada nos últimos 7 dias." });
+            const io = req.app?.get?.("io");
+            const sala = `empresa_${req.user.empresa_id}`;
+            const sockets = io ? await io.in(sala).fetchSockets() : [];
+            const pessoas = new Set(sockets.map((s) => String(s.data?.usuarioId ?? s.data?.userId ?? s.id)));
+            io?.to(sala).emit("wifi:notificada", { item: alvo, por: req.user.nome || "" });
+            ultimaTrocaWifi.set(chave, Date.now());
+            if (ultimaTrocaWifi.size > 200) ultimaTrocaWifi.clear();
+            res.json({ ok: true, alcancados: pessoas.size });
+        } catch (e) {
+            console.error("[chamados] notificar wifi:", e?.message);
+            res.status(500).json({ error: "Não foi possível enviar a notificação." });
+        }
+    });
+
     router.get("/avaliacoes", async (req, res) => {
         try {
             res.setHeader("Cache-Control", "no-store");
