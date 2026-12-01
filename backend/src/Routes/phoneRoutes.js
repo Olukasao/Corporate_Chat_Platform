@@ -54,10 +54,41 @@ router.get("/credenciais", async (req, res) => {
 export const presenca = new Map();
 const PRESENCA_VALIDA_MS = 90_000;
 const limitePresenca = criarLimitador({ max: 240 });
+// Histórico das mudanças de conexão do telefone de cada pessoa (30 dias). Ajuda a responder "por que não tocou?".
+let logConexaoPronto = null;
+const garantirLogConexao = () => (logConexaoPronto ??= db.query(`CREATE TABLE IF NOT EXISTS phone_conexao_log (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  empresa_id INT NOT NULL,
+  usuario_id INT NOT NULL,
+  registro VARCHAR(16) NOT NULL,
+  motor VARCHAR(16) NOT NULL DEFAULT '',
+  mensagem VARCHAR(160) NOT NULL DEFAULT '',
+  lacuna_seg INT NULL,
+  criado_em TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_phone_conexao_usuario (empresa_id, usuario_id, criado_em)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`).catch((e) => { logConexaoPronto = null; throw e; }));
+let insercoesLog = 0;
+async function registrarConexao({ empresaId, usuarioId, registro, motor, mensagem, lacunaSeg }) {
+  await garantirLogConexao();
+  await db.query("INSERT INTO phone_conexao_log (empresa_id, usuario_id, registro, motor, mensagem, lacuna_seg) VALUES (?, ?, ?, ?, ?, ?)", [empresaId, usuarioId, registro, motor, mensagem, lacunaSeg]);
+  if (++insercoesLog % 200 === 0) await db.query("DELETE FROM phone_conexao_log WHERE criado_em < NOW() - INTERVAL 30 DAY");
+}
 router.post("/presenca", (req, res) => {
   if (!limitePresenca(`${req.user.empresa_id}:${req.user.id}`).ok) return res.status(429).json({ error: "Muitos avisos seguidos." });
   const registro = ["registrado", "registrando", "recusado", "falhou", "desconectado"].includes(req.body?.registro) ? req.body.registro : "desconectado";
-  presenca.set(`${req.user.empresa_id}:${req.user.id}`, { em: Date.now(), registro, emChamada: req.body?.emChamada === true, naoPerturbe: req.body?.naoPerturbe === true });
+  const chave = `${req.user.empresa_id}:${req.user.id}`;
+  const anterior = presenca.get(chave);
+  presenca.set(chave, { em: Date.now(), registro, emChamada: req.body?.emChamada === true, naoPerturbe: req.body?.naoPerturbe === true });
+  // Guarda cada mudança de estado do telefone (e a volta depois de um sumiço do app) para o administrador ver quando e por que caiu.
+  const lacunaSeg = anterior ? Math.round((Date.now() - anterior.em) / 1000) : null;
+  if (!anterior || anterior.registro !== registro || lacunaSeg * 1000 > PRESENCA_VALIDA_MS) {
+    registrarConexao({
+      empresaId: req.user.empresa_id, usuarioId: req.user.id, registro,
+      motor: /^[a-z_]{1,16}$/.test(String(req.body?.motor ?? "")) ? String(req.body.motor) : "",
+      mensagem: String(req.body?.mensagem ?? "").replace(/\s+/g, " ").trim().slice(0, 160),
+      lacunaSeg: anterior && lacunaSeg * 1000 > PRESENCA_VALIDA_MS ? lacunaSeg : null,
+    }).catch((e) => console.error("[phone] histórico de conexão:", e?.message));
+  }
   res.json({ ok: true });
 });
 
@@ -179,6 +210,18 @@ export function criarPhoneAdminRoutes({ requireAdmin }) {
     } catch (e) { falha(res, e, "Não foi possível salvar a configuração."); }
   });
 
+
+  // Últimas mudanças de conexão do telefone de uma pessoa (registrou, caiu, voltou depois de sumir).
+  admin.get("/:usuarioId/conexao", async (req, res) => {
+    try {
+      const id = idValido(req.params.usuarioId);
+      if (!id) return res.status(400).json({ error: "Pessoa inválida." });
+      await garantirLogConexao();
+      const [linhas] = await db.query(
+        "SELECT registro, motor, mensagem, lacuna_seg, criado_em FROM phone_conexao_log WHERE empresa_id = ? AND usuario_id = ? ORDER BY criado_em DESC, id DESC LIMIT 60", [empresa(req), id]);
+      res.json({ eventos: linhas.map((l) => ({ registro: l.registro, motor: l.motor, mensagem: l.mensagem, lacunaSeg: l.lacuna_seg, em: l.criado_em })) });
+    } catch (e) { falha(res, e, "Não foi possível carregar o histórico de conexão."); }
+  });
 
   admin.get("/", async (req, res) => {
     try {
