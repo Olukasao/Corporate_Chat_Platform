@@ -92,7 +92,10 @@ export function validarChamada(entrada) {
   const duracao = Math.max(0, Math.min(86400, Math.trunc(Number(e.duracaoSeg) || 0)));
   const inicio = new Date(Number(e.inicioMs) || Date.now());
   if (Number.isNaN(inicio.getTime()) || Math.abs(inicio.getTime() - Date.now()) > 2 * 86400_000) throw erro("Horário inválido.");
-  return { direcao, numero, resultado, duracaoSeg: duracao, inicio };
+  // Código SIP final da chamada (ex.: 486 ocupado, 503 central fora). Só versões novas do Workspace mandam; o resto fica sem código.
+  const codigo = Math.trunc(Number(e.codigoSip));
+  const codigoSip = Number.isInteger(codigo) && codigo >= 100 && codigo <= 699 ? codigo : null;
+  return { direcao, numero, resultado, duracaoSeg: duracao, inicio, codigoSip };
 }
 
 let schemaPronto = null;
@@ -139,6 +142,8 @@ export function garantirSchemaPhone() {
       criado_em TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       KEY idx_phone_audit (empresa_id, criado_em)
     ) ${motor}`);
+    // Instalações antigas já têm a tabela sem a coluna do código SIP.
+    await db.query("ALTER TABLE phone_calls ADD COLUMN IF NOT EXISTS codigo_sip SMALLINT NULL");
   })().catch((e) => { schemaPronto = null; throw e; });
   return schemaPronto;
 }

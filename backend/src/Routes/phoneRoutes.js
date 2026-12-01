@@ -7,6 +7,8 @@ import { criarLimitador } from "../services/assistenteIa.js";
 import {
   auditar, cifrarSenha, decifrarSenha, garantirSchemaPhone, publica, telefoniaConfigurada, validarChamada, validarConta, validarTransferencia, extensaoDeDiscagem,
 } from "../services/phoneService.js";
+import { dispensarRetorno, listarRetornos } from "../services/phoneRetornosService.js";
+import { qualidadeDaLinha } from "../services/phoneQualidadeService.js";
 import {
   MAX_ARQUIVO, garantirSchemaTranscricao, ligarAoHistorico, lerConfig, receberGravacao, salvarConfig, validarGravacao,
 } from "../services/phoneTranscricaoService.js";
@@ -125,12 +127,29 @@ router.post("/chamadas", async (req, res) => {
   try {
     await garantirSchemaPhone();
     const c = validarChamada(req.body);
-    await db.query("INSERT INTO phone_calls (empresa_id, usuario_id, direcao, numero, resultado, duracao_seg, inicio) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [...dono(req), c.direcao, c.numero, c.resultado, c.duracaoSeg, c.inicio]);
+    await db.query("INSERT INTO phone_calls (empresa_id, usuario_id, direcao, numero, resultado, duracao_seg, inicio, codigo_sip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [...dono(req), c.direcao, c.numero, c.resultado, c.duracaoSeg, c.inicio, c.codigoSip]);
     // A gravação pode ter chegado antes desta linha: liga as duas (sem isso o histórico não mostraria a transcrição).
     await garantirSchemaTranscricao().then(() => ligarAoHistorico({ empresaId: req.user.empresa_id, usuarioId: req.user.id, numero: c.numero, inicioMs: c.inicio.getTime() })).catch(() => {});
     res.status(201).json({ ok: true });
   } catch (e) { falha(res, e, "Não foi possível registrar a chamada."); }
+});
+
+// Fila de retorno: ligações externas que ninguém atendeu e ainda não tiveram conversa depois. Cada tarefa é do ramal que a perdeu.
+router.get("/retornos", async (req, res) => {
+  try {
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ retornos: await listarRetornos(req.user.empresa_id, { usuarioId: req.user.id }) });
+  } catch (e) { falha(res, e, "Não foi possível carregar os retornos."); }
+});
+router.post("/retornos/:callId/dispensar", async (req, res) => {
+  try {
+    const id = idValido(req.params.callId);
+    if (!id) return res.status(400).json({ error: "Ligação inválida." });
+    const ok = await dispensarRetorno({ empresaId: req.user.empresa_id, callId: id, usuario: req.user, admin: false });
+    if (!ok) return res.status(404).json({ error: "Esse retorno não está mais na sua fila." });
+    res.json({ ok: true });
+  } catch (e) { falha(res, e, "Não foi possível dispensar o retorno."); }
 });
 
 router.get("/chamadas", async (req, res) => {
@@ -322,6 +341,33 @@ export function criarPhoneAdminRoutes({ requireAdmin }) {
       await auditar({ empresaId: empresa(req), atorId: req.user.id, acao: "historico_consultado", alvoUsuarioId: alvo });
       res.json({ chamadas: linhas.map((l) => ({ id: l.id, usuarioId: l.usuario_id, nome: l.nome, direcao: l.direcao, numero: l.numero, resultado: l.resultado, duracaoSeg: l.duracao_seg, inicio: l.inicio })) });
     } catch (e) { falha(res, e, "Não foi possível carregar o histórico."); }
+  });
+
+  // Todos os retornos em aberto da empresa, com quem perdeu a ligação e há quanto tempo.
+  admin.get("/retornos", async (req, res) => {
+    try {
+      const itens = await listarRetornos(empresa(req));
+      const ids = [...new Set(itens.map((t) => t.usuarioId))];
+      const nomes = new Map();
+      if (ids.length) { const [u] = await db.query("SELECT id, nome FROM usuarios WHERE empresa_id = ? AND id IN (?)", [empresa(req), ids]); for (const x of u) nomes.set(Number(x.id), x.nome); }
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ retornos: itens.map((t) => ({ ...t, nome: nomes.get(t.usuarioId) ?? "" })) });
+    } catch (e) { falha(res, e, "Não foi possível carregar os retornos."); }
+  });
+  admin.post("/retornos/:callId/dispensar", async (req, res) => {
+    try {
+      const id = idValido(req.params.callId);
+      if (!id) return res.status(400).json({ error: "Ligação inválida." });
+      if (!(await dispensarRetorno({ empresaId: empresa(req), callId: id, usuario: req.user, admin: true }))) return res.status(404).json({ error: "Esse retorno não está mais na fila." });
+      res.json({ ok: true });
+    } catch (e) { falha(res, e, "Não foi possível dispensar o retorno."); }
+  });
+  // Qualidade da linha: falhas das ligações de saída por hora, dia, pessoa e tipo de erro (para conversar com a operadora).
+  admin.get("/qualidade", async (req, res) => {
+    try {
+      res.setHeader("Cache-Control", "no-store");
+      res.json(await qualidadeDaLinha(empresa(req), req.query.dias));
+    } catch (e) { falha(res, e, "Não foi possível montar o relatório."); }
   });
 
   admin.get("/auditoria", async (req, res) => {
