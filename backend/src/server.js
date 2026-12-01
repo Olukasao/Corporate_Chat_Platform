@@ -1167,7 +1167,7 @@ io.on('connection', (socket) => {
     socket.on('workspace_som', async (data) => {
         try {
             const usuario = await autenticarSocketUsuario(socket);
-            if (registrarSom(socket.id, { mudo: data?.mudo, sessoes: data?.sessoes })) io.to(`empresa_${usuario.empresa_id}`).emit('workspace_presence_changed');
+            if (registrarSom(socket.id, { mudo: data?.mudo, sessoes: data?.sessoes, nivel: data?.nivel })) io.to(`empresa_${usuario.empresa_id}`).emit('workspace_presence_changed');
         } catch (err) {
             console.error('[SOCKET] Estado do som recusado:', err.message);
         }

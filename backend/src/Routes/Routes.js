@@ -16660,6 +16660,7 @@ route.get("/admin/workspace/online", authMiddleware, requireAdmin, async (req, r
                     desde: o.desde,
                     janelas: o.janelas,
                     som: o.som,
+                    volume: o.volume,
                 };
             })
             .sort((a, b) => String(a.nome).localeCompare(String(b.nome), "pt-BR")));
