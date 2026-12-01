@@ -22,6 +22,7 @@ export function normalizarTrocas(itens) {
             confirmacao: i?.confirmation === "connected" || i?.confirmation === "not_connected" ? i.confirmation : null,
             chamado: texto(i?.ticketProtocol, 64),
             quando: texto(i?.confirmedAt || i?.finishedAt, 40),
+            estado: texto(i?.state, 24),
         }))
         .filter((i) => i.id);
 }
@@ -34,11 +35,11 @@ export function selecionarNovasTrocas(trocas, vistos) {
 
 export function criarServicoTrocasWifi({ env = process.env, fetchImpl = globalThis.fetch, agora = () => Date.now() } = {}) {
     return {
-        async listar() {
+        async listar(horas = 36) {
             const { url, token } = lerConfig(env);
             if (!token) throw new Error("integração com o site não configurada");
             const alvo = new URL(url);
-            alvo.searchParams.set("desde", new Date(agora() - 36 * 3600000).toISOString());
+            alvo.searchParams.set("desde", new Date(agora() - horas * 3600000).toISOString());
             const resposta = await fetchImpl(alvo, {
                 headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
                 signal: AbortSignal.timeout(12_000),

@@ -4,9 +4,10 @@ import authMiddleware from "../middlewares/middleware.js";
 import { criarServicoChamados } from "../services/chamadosSiteService.js";
 import { destacar, listarDestaques, protocolosDestacados, removerDestaque } from "../services/avaliacoesDestaquesService.js";
 import { criarServicoAvaliacoes } from "../services/avaliacoesSiteService.js";
+import { criarServicoTrocasWifi } from "../services/wifiTrocasService.js";
 import { ErroMarketing } from "../services/marketingSiteService.js";
 
-export function criarRotasChamados({ auth = authMiddleware, servico = criarServicoChamados(), avaliacoes = criarServicoAvaliacoes() } = {}) {
+export function criarRotasChamados({ auth = authMiddleware, servico = criarServicoChamados(), avaliacoes = criarServicoAvaliacoes(), trocasWifi = criarServicoTrocasWifi() } = {}) {
     const router = Router();
     router.use(auth);
 
@@ -18,6 +19,19 @@ export function criarRotasChamados({ auth = authMiddleware, servico = criarServi
             if (e instanceof ErroMarketing) return res.status(e.status).json({ error: e.message });
             console.error("[chamados] falha inesperada:", e?.message);
             res.status(500).json({ error: "Não foi possível carregar os chamados do site." });
+        }
+    });
+
+    // Trocas de senha do Wi-Fi feitas pelo cliente na Central (últimos 7 dias; o feed do site não leva senha, IP nem CPF).
+    router.get("/wifi", async (req, res) => {
+        try {
+            res.setHeader("Cache-Control", "no-store");
+            const itens = await trocasWifi.listar(7 * 24);
+            itens.sort((a, b) => String(b.quando).localeCompare(String(a.quando)));
+            res.json({ itens });
+        } catch (e) {
+            console.error("[chamados] trocas de wifi:", e?.message);
+            res.status(502).json({ error: "Não foi possível carregar as trocas de senha do Wi-Fi agora." });
         }
     });
 
