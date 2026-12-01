@@ -13,7 +13,12 @@ import { garantirSchemaPhone } from "./phoneService.js";
 const PASTA = process.env.PHONE_GRAVACAO_DIR || "/home/noc/transcricao/fila";
 const PYTHON = process.env.WHISPER_PYTHON || "/home/noc/transcricao/venv/bin/python";
 const SCRIPT = process.env.WHISPER_SCRIPT || "/home/noc/transcricao/transcrever.py";
-const MODELO = process.env.WHISPER_MODELO || "small";
+// Dois modelos: o grande entende bem melhor a fala do cliente (sotaque, linha ruim, termos como "Serasa"), mas leva de 2,5 a 5 vezes
+// o tempo da fala; o atendente fala claro no microfone e o pequeno basta. Se o grande não carregar, o script cai para o pequeno.
+const MODELO_CLIENTE = process.env.WHISPER_MODELO_CLIENTE || process.env.WHISPER_MODELO || "large-v3-turbo";
+const MODELO_ATENDENTE = process.env.WHISPER_MODELO_ATENDENTE || "small";
+const PRIORIDADE = String(Number(process.env.WHISPER_NICE ?? 10) || 0); // baixa prioridade: o chat e o resto do servidor não podem sentir
+const THREADS = String(Math.max(1, Math.min(6, Number(process.env.WHISPER_THREADS) || 4)));
 export const MAX_ARQUIVO = 40 * 1024 * 1024; // por lado: WAV de 8 kHz, mono, 16 bits = 16 KB/s, ou seja, uns 40 minutos de conversa
 export const DIAS_PADRAO = 90;
 export const MOTIVOS = [
@@ -36,11 +41,13 @@ export function garantirSchemaTranscricao() {
       direcao VARCHAR(3) NOT NULL, numero VARCHAR(64) NOT NULL, inicio_ms BIGINT NOT NULL, duracao_seg INT NOT NULL DEFAULT 0,
       status VARCHAR(16) NOT NULL DEFAULT 'fila',
       arquivo_local VARCHAR(255) DEFAULT NULL, arquivo_remoto VARCHAR(255) DEFAULT NULL,
-      segmentos MEDIUMTEXT DEFAULT NULL, resumo TEXT DEFAULT NULL, motivo VARCHAR(80) DEFAULT NULL, erro VARCHAR(255) DEFAULT NULL,
+      segmentos MEDIUMTEXT DEFAULT NULL, resumo TEXT DEFAULT NULL, motivo VARCHAR(80) DEFAULT NULL, rascunho TEXT DEFAULT NULL, erro VARCHAR(255) DEFAULT NULL,
       criado_em TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, concluido_em DATETIME DEFAULT NULL,
       UNIQUE KEY uq_phone_grav (empresa_id, usuario_id, inicio_ms, numero),
       KEY idx_phone_grav_status (status, id), KEY idx_phone_grav_call (call_id), KEY idx_phone_grav_usuario (empresa_id, usuario_id, inicio_ms)
     ) ${motor}`);
+    // Instalações antigas já têm a tabela sem a coluna do rascunho do chamado.
+    await db.query("ALTER TABLE phone_gravacoes ADD COLUMN IF NOT EXISTS rascunho TEXT DEFAULT NULL");
   })().catch((e) => { schemaPronto = null; throw e; });
   return schemaPronto;
 }
@@ -112,9 +119,13 @@ export async function receberGravacao({ empresaId, usuarioId, dados, io }) {
 }
 
 // ---- transcrição --------------------------------------------------------------------------------------
-function rodarWhisper(arquivo, tempoMs) {
+function rodarWhisper(arquivo, tempoMs, lado = "cliente") {
   return new Promise((resolve, reject) => {
-    const proc = spawn(PYTHON, [SCRIPT, arquivo, MODELO], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+    const modelo = lado === "atendente" ? MODELO_ATENDENTE : MODELO_CLIENTE;
+    const env = { ...process.env, PYTHONIOENCODING: "utf-8", WHISPER_THREADS: THREADS };
+    const proc = PRIORIDADE !== "0" && existsSync("/usr/bin/nice")
+      ? spawn("/usr/bin/nice", ["-n", PRIORIDADE, PYTHON, SCRIPT, arquivo, modelo, lado], { stdio: ["ignore", "pipe", "pipe"], env })
+      : spawn(PYTHON, [SCRIPT, arquivo, modelo, lado], { stdio: ["ignore", "pipe", "pipe"], env });
     const saida = []; let erro = "";
     const timer = setTimeout(() => { proc.kill("SIGKILL"); reject(new Error("A transcrição demorou demais.")); }, tempoMs);
     proc.stdout.on("data", (d) => saida.push(d));
@@ -129,12 +140,23 @@ function rodarWhisper(arquivo, tempoMs) {
 }
 
 // O Whisper costuma "inventar" estas frases em trechos de ruído ou silêncio.
+// Erros que o reconhecimento comete de forma previsível com os termos do provedor. Só entram correções seguras (palavra inteira).
+const CORRECOES = [
+  [/\bacessa[\s-]?(?:net|nete|met|mete|mente)\b/gi, "Acessanet"],
+  [/\b(?:cerasa|serrasa|serasa)\b/gi, "Serasa"],
+  [/\bpp+[\s-]?o[\s-]?e\b/gi, "PPPoE"],
+  [/\bo[\s.-]?n[\s.-]?u\b/gi, "ONU"],
+  [/\bo[\s.-]?l[\s.-]?t\b/gi, "OLT"],
+  [/\bu[ai]i?[\s-]?fa[iy]\b/gi, "Wi-Fi"],
+];
+export const corrigirTermos = (texto) => CORRECOES.reduce((t, [re, certo]) => t.replace(re, certo), String(texto ?? ""));
+
 const ALUCINACOES = /^(legendas? (pela|por|feitas?)|obrigad[oa] por assistir|inscreva-se|tchau,? tchau|\.+|…|\[.*\])/i;
 
 /** Junta as falas dos dois lados na ordem em que aconteceram. Ruído isolado e frases inventadas saem. */
 export function juntarFalas(local, remoto) {
   const limpo = (segs, quem) => segs
-    .map((s) => ({ quem, ini: Number(s.ini) || 0, fim: Number(s.fim) || 0, texto: String(s.texto ?? "").trim() }))
+    .map((s) => ({ quem, ini: Number(s.ini) || 0, fim: Number(s.fim) || 0, texto: corrigirTermos(String(s.texto ?? "").trim()) }))
     .filter((s) => s.texto.length > 1 && !ALUCINACOES.test(s.texto));
   return [...limpo(local, "atendente"), ...limpo(remoto, "cliente")].sort((a, b) => a.ini - b.ini || a.fim - b.fim);
 }
@@ -144,7 +166,10 @@ export const textoDaConversa = (falas) => falas.map((f) => `${f.quem === "atende
 const SISTEMA_RESUMO = [
   "Você resume ligações de atendimento de um provedor de internet (Acessanet), em português do Brasil.",
   "Responda SOMENTE com um JSON válido, sem texto antes ou depois, no formato:",
-  '{"resumo": "2 a 4 frases: o que o cliente queria, o que foi feito e o que ficou pendente", "motivo": "<um dos motivos da lista>"}',
+  '{"resumo": "2 a 4 frases: o que o cliente queria, o que foi feito e o que ficou pendente", "motivo": "<um dos motivos da lista>",',
+  ' "chamado": {"assunto": "até 80 caracteres, direto (ex.: Nome negativado no Serasa após pagamento)", "descricao": "relato pronto para abrir o chamado: o que o cliente relatou, o que o atendente verificou ou prometeu, datas e valores citados", "proximoPasso": "a ação que falta, em uma frase"}}',
+  "O texto é uma transcrição automática e tem erros: palavras trocadas ou sem sentido. Interprete pelo contexto os termos que parecem mal ouvidos (nomes de empresas de crédito como Serasa e SPC, Acessanet, boleto, roteador),",
+  "mas NÃO invente fatos, valores, datas ou nomes que não aparecem. Se algo importante estiver ininteligível, escreva \"(trecho ininteligível)\" no lugar.",
   `Lista de motivos (copie um exatamente): ${MOTIVOS.join(" | ")}.`,
   "Não invente fatos que não estão na conversa. Se a conversa for curta ou confusa, diga isso no resumo e use o motivo \"Outro\".",
 ].join(" ");
@@ -152,37 +177,45 @@ const SISTEMA_RESUMO = [
 export function lerResumo(resposta) {
   const bruto = String(resposta ?? "");
   const m = /\{[\s\S]*\}/.exec(bruto);
-  if (!m) return { resumo: bruto.trim().slice(0, 800), motivo: null };
+  if (!m) return { resumo: bruto.trim().slice(0, 800), motivo: null, chamado: null };
   try {
     const j = JSON.parse(m[0]);
     const motivo = MOTIVOS.find((x) => x.toLowerCase() === String(j.motivo ?? "").trim().toLowerCase()) ?? null;
-    return { resumo: String(j.resumo ?? "").trim().slice(0, 1200) || null, motivo };
-  } catch { return { resumo: bruto.trim().slice(0, 800), motivo: null }; }
+    const c = j.chamado && typeof j.chamado === "object" ? j.chamado : null;
+    const chamado = c ? {
+      assunto: String(c.assunto ?? "").replace(/\s+/g, " ").trim().slice(0, 100),
+      descricao: String(c.descricao ?? "").trim().slice(0, 1500),
+      proximoPasso: String(c.proximoPasso ?? "").trim().slice(0, 300),
+    } : null;
+    return { resumo: String(j.resumo ?? "").trim().slice(0, 1200) || null, motivo, chamado: chamado && (chamado.assunto || chamado.descricao) ? chamado : null };
+  } catch { return { resumo: bruto.trim().slice(0, 800), motivo: null, chamado: null }; }
 }
 
 async function resumir(falas, { conversarImpl = conversar } = {}) {
   // O texto vai a um modelo de IA na internet: CPF, telefone e e-mail falados são ocultados antes.
   const texto = mascararSensivel(textoDaConversa(falas)).slice(0, 12000);
-  const r = await conversarImpl([{ role: "user", content: texto }], { sistema: SISTEMA_RESUMO, maxTokens: 400, tempoLimiteMs: 25000 });
+  const r = await conversarImpl([{ role: "user", content: texto }], { sistema: SISTEMA_RESUMO, maxTokens: 700, tempoLimiteMs: 30000 });
   return lerResumo(r.resposta);
 }
 
 const apagar = (...arqs) => { for (const a of arqs) { try { if (a && existsSync(a)) unlinkSync(a); } catch { /* já apagado */ } } };
 
 export async function processarGravacao(linha, { io, rodar = rodarWhisper, resumirImpl = resumir } = {}) {
-  const tempo = Math.max(180_000, (linha.duracao_seg || 60) * 4000);
+  const dur = linha.duracao_seg || 60;
+  const tempoAtendente = Math.max(180_000, dur * 4000);
+  const tempoCliente = Math.min(3 * 3600_000, Math.max(600_000, dur * 12_000)); // modelo grande: até 12x a duração (o normal é 2,5 a 5x)
   try {
     // Um lado de cada vez: a máquina é pequena e dois Whisper juntos disputam CPU e memória.
-    const segLocal = await rodar(linha.arquivo_local, tempo);
-    const segRemoto = await rodar(linha.arquivo_remoto, tempo);
+    const segLocal = await rodar(linha.arquivo_local, tempoAtendente, "atendente");
+    const segRemoto = await rodar(linha.arquivo_remoto, tempoCliente, "cliente");
     const falas = juntarFalas(segLocal, segRemoto);
     if (!falas.length) {
       await db.query("UPDATE phone_gravacoes SET status = 'sem_fala', arquivo_local = NULL, arquivo_remoto = NULL, concluido_em = NOW() WHERE id = ?", [linha.id]);
     } else {
-      let resumo = null, motivo = null;
-      try { ({ resumo, motivo } = await resumirImpl(falas)); } catch { /* sem IA: fica só a transcrição */ }
-      await db.query("UPDATE phone_gravacoes SET status = 'pronta', segmentos = ?, resumo = ?, motivo = ?, arquivo_local = NULL, arquivo_remoto = NULL, concluido_em = NOW() WHERE id = ?",
-        [JSON.stringify(falas), resumo, motivo, linha.id]);
+      let resumo = null, motivo = null, chamado = null;
+      try { ({ resumo, motivo, chamado } = await resumirImpl(falas)); } catch { /* sem IA: fica só a transcrição */ }
+      await db.query("UPDATE phone_gravacoes SET status = 'pronta', segmentos = ?, resumo = ?, motivo = ?, rascunho = ?, arquivo_local = NULL, arquivo_remoto = NULL, concluido_em = NOW() WHERE id = ?",
+        [JSON.stringify(falas), resumo, motivo, chamado ? JSON.stringify(chamado) : null, linha.id]);
     }
   } catch (e) {
     console.error("[transcricao]", linha.id, e?.message);

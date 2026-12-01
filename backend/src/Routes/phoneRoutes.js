@@ -170,7 +170,7 @@ router.post("/gravacoes", (req, res) => {
 const dig8 = (v) => String(v ?? "").replace(/\D/g, "").slice(-8);
 const publicaTrans = (l, detalhe = false) => ({
   id: l.id, usuarioId: l.usuario_id, nome: l.nome ?? undefined, direcao: l.direcao, numero: l.numero, inicioMs: Number(l.inicio_ms), duracaoSeg: l.duracao_seg,
-  status: l.status, resumo: l.resumo, motivo: l.motivo, erro: l.status === "erro" ? l.erro : null,
+  status: l.status, resumo: l.resumo, motivo: l.motivo, rascunho: (() => { try { return l.rascunho ? JSON.parse(l.rascunho) : null; } catch { return null; } })(), erro: l.status === "erro" ? l.erro : null,
   ...(detalhe ? { falas: (() => { try { return JSON.parse(l.segmentos || "[]"); } catch { return []; } })() } : {}),
 });
 

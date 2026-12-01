@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { juntarFalas, lerResumo, MOTIVOS, textoDaConversa, validarGravacao } from "./phoneTranscricaoService.js";
+import { corrigirTermos, juntarFalas, lerResumo, MOTIVOS, textoDaConversa, validarGravacao } from "./phoneTranscricaoService.js";
 
 const wav = () => Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WAVE"), Buffer.alloc(60)]);
 const arquivos = () => ({ local: [{ buffer: wav() }], remoto: [{ buffer: wav() }] });
@@ -21,11 +21,26 @@ describe("transcrição de chamadas", () => {
   });
 
   it("lê o resumo e só aceita motivos da lista", () => {
-    assert.deepEqual(lerResumo('{"resumo": "Cliente sem internet.", "motivo": "Suporte técnico: sem conexão"}'), { resumo: "Cliente sem internet.", motivo: "Suporte técnico: sem conexão" });
+    assert.deepEqual(lerResumo('{"resumo": "Cliente sem internet.", "motivo": "Suporte técnico: sem conexão"}'), { resumo: "Cliente sem internet.", motivo: "Suporte técnico: sem conexão", chamado: null });
     assert.equal(lerResumo('Claro! {"resumo": "Teste", "motivo": "algo inventado"} fim').motivo, null);
     assert.equal(lerResumo('{"resumo": "x", "motivo": "cancelamento"}').motivo, "Cancelamento");
     assert.equal(lerResumo("texto solto sem json").resumo, "texto solto sem json");
     assert.ok(MOTIVOS.includes("Outro"));
+  });
+
+  it("lê o rascunho do chamado e ignora rascunho vazio", () => {
+    const r = lerResumo('{"resumo": "Nome no Serasa.", "motivo": "Financeiro: fatura ou boleto", "chamado": {"assunto": "Nome negativado após pagamento", "descricao": "Cliente pagou em 04/11 e foi negativado.", "proximoPasso": "Pedir baixa no Serasa"}}');
+    assert.deepEqual(r.chamado, { assunto: "Nome negativado após pagamento", descricao: "Cliente pagou em 04/11 e foi negativado.", proximoPasso: "Pedir baixa no Serasa" });
+    assert.equal(lerResumo('{"resumo": "x", "motivo": "Outro", "chamado": {"assunto": "", "descricao": ""}}').chamado, null);
+    assert.equal(lerResumo('{"resumo": "x", "motivo": "Outro"}').chamado, null);
+  });
+
+  it("corrige só os termos do provedor que o reconhecimento erra, sem mexer no resto", () => {
+    assert.equal(corrigirTermos("Eu falei com a Acessa mete sobre o serasa"), "Eu falei com a Acessanet sobre o Serasa");
+    assert.equal(corrigirTermos("a o n u está piscando e o pppoe caiu"), "a ONU está piscando e o PPPoE caiu");
+    assert.equal(corrigirTermos("o uai fai está lento"), "o Wi-Fi está lento");
+    assert.equal(corrigirTermos("A conta foi paga no dia quatro."), "A conta foi paga no dia quatro.");
+    assert.equal(corrigirTermos("Ele nunca ouviu falar."), "Ele nunca ouviu falar.");
   });
 
   it("valida o envio: direção, número, horário e os dois arquivos WAV", () => {
