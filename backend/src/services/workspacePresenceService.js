@@ -15,6 +15,14 @@ export function registrarWorkspace(socketId, { usuarioId, empresaId, versao, dis
     });
 }
 
+/** O app informou o estado do som no Windows (mudo ou não). `sessoes` = quantas vezes o Windows já registrou som do app. */
+export function registrarSom(socketId, { mudo, sessoes }) {
+    const atual = conexoes.get(socketId);
+    if (!atual) return false;
+    atual.som = { mudo: mudo === true, sessoes: Math.max(0, Math.min(99, Number(sessoes) || 0)), em: new Date().toISOString() };
+    return true;
+}
+
 export function removerWorkspace(socketId) {
     const atual = conexoes.get(socketId);
     conexoes.delete(socketId);
@@ -33,7 +41,8 @@ export function listarWorkspace(empresaId) {
     const porUsuario = new Map();
     for (const c of conexoes.values()) {
         if (c.empresaId !== Number(empresaId)) continue;
-        const u = porUsuario.get(c.usuarioId) || { usuario_id: c.usuarioId, versoes: new Set(), desde: c.desde, janelas: 0 };
+        const u = porUsuario.get(c.usuarioId) || { usuario_id: c.usuarioId, versoes: new Set(), desde: c.desde, janelas: 0, som: "sem-info" };
+        if (c.som) u.som = c.som.mudo ? "mudo" : u.som === "mudo" ? "mudo" : c.som.sessoes ? "ok" : u.som;
         if (c.versao) u.versoes.add(c.versao);
         if (c.desde < u.desde) u.desde = c.desde;
         u.janelas += 1;
@@ -44,6 +53,7 @@ export function listarWorkspace(empresaId) {
         versoes: [...u.versoes].sort(compararVersao).reverse(),
         desde: u.desde,
         janelas: u.janelas,
+        som: u.som,
     }));
 }
 

@@ -16659,12 +16659,29 @@ route.get("/admin/workspace/online", authMiddleware, requireAdmin, async (req, r
                     versao: o.versoes[0] || null,
                     desde: o.desde,
                     janelas: o.janelas,
+                    som: o.som,
                 };
             })
             .sort((a, b) => String(a.nome).localeCompare(String(b.nome), "pt-BR")));
     } catch (err) {
         console.error("Erro ao listar quem usa o Workspace:", err);
         res.status(500).json({ error: "Erro ao listar quem está usando o aplicativo" });
+    }
+});
+
+// Administrador manda o Workspace de uma pessoa tirar o "mudo" do Windows (o app executa e informa o novo estado).
+route.post("/admin/workspace/desmutar", authMiddleware, requireAdmin, async (req, res) => {
+    try {
+        const usuarioId = Number(req.body?.usuario_id);
+        if (!Number.isInteger(usuarioId) || usuarioId <= 0) return res.status(400).json({ error: "Dados inválidos." });
+        const empresaId = req.admin.empresa_id;
+        if (!listarWorkspace(empresaId).some((o) => o.usuario_id === usuarioId)) return res.status(404).json({ error: "Essa pessoa não está com o Workspace aberto agora." });
+        req.app.get("io")?.to(`user_${usuarioId}`).emit("workspace:desmutar", { por: req.admin.nome || "" });
+        console.log(`[WORKSPACE] ${req.admin.nome} pediu para desmutar o Workspace do usuário ${usuarioId}.`);
+        res.json({ ok: true });
+    } catch (err) {
+        console.error("Erro ao pedir para desmutar o Workspace:", err);
+        res.status(500).json({ error: "Não foi possível enviar o pedido." });
     }
 });
 
