@@ -36,7 +36,8 @@ import phoneRoutes, { criarPhoneAdminRoutes } from "./phoneRoutes.js";
 import remotoRoutes, { criarRemotoAdminRoutes } from "./remotoRoutes.js";
 import terminalRoutes, { criarTerminalAdminRoutes } from "./terminalRoutes.js";
 import criarIaAdminRoutes from "./iaAdminRoutes.js";
-import { listarFuncoes, modulosDoUsuario, salvarFuncao } from "../services/funcoesService.js";
+import { listarFuncoes, modulosDoUsuario, salvarFuncao, usuarioTemModulo } from "../services/funcoesService.js";
+import { alterarOrdem, obterRetiradas, substituirRetiradas } from "../services/retiradasService.js";
 import chamadosRoutes from "./chamadosRoutes.js";
 import clienteLigacaoRoutes from "./clienteLigacaoRoutes.js";
 import roteadorRoutes from "./roteadorRoutes.js";
@@ -16783,6 +16784,31 @@ route.post("/admin/telefones/indice/atualizar", authMiddleware, requireAdmin, as
         console.error("Erro ao atualizar o índice de telefones:", err?.message);
         res.status(500).json({ error: "Não foi possível atualizar o índice de telefones." });
     }
+});
+
+// Retiradas e Cancelamentos: painel compartilhado (só quem tem o módulo "retiradas").
+const exigirRetiradas = async (req, res, next) => {
+    try {
+        if (await usuarioTemModulo(req.user, "retiradas")) return next();
+        res.status(403).json({ error: "Sem acesso a Retiradas e Cancelamentos." });
+    } catch (err) { next(err); }
+};
+const responderRetiradas = (res, err, contexto) => {
+    if (err?.status) return res.status(err.status).json({ error: err.message, ...(err.atual ? { atual: err.atual } : {}) });
+    console.error(`Erro em retiradas (${contexto}):`, err?.message);
+    res.status(500).json({ error: "Erro no painel de retiradas." });
+};
+route.get("/retiradas", authMiddleware, exigirRetiradas, async (req, res) => {
+    try { res.set("Cache-Control", "no-store").json(await obterRetiradas(req.user.empresa_id, req.query.desde)); }
+    catch (err) { responderRetiradas(res, err, "ler"); }
+});
+route.put("/retiradas", authMiddleware, exigirRetiradas, async (req, res) => {
+    try { res.json(await substituirRetiradas(req.user, req.body?.versaoBase, req.body?.dados)); }
+    catch (err) { responderRetiradas(res, err, "gravar"); }
+});
+route.patch("/retiradas/ordens/:id", authMiddleware, exigirRetiradas, async (req, res) => {
+    try { res.json(await alterarOrdem(req.user, String(req.params.id), { status: req.body?.status, note: req.body?.note })); }
+    catch (err) { responderRetiradas(res, err, "ordem"); }
 });
 
 // Funções: o que cada setor vê no Workspace.

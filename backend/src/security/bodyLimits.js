@@ -14,6 +14,7 @@ export const ROTAS_JSON_GRANDE_PADRAO = [
     ["POST", /^\/api\/chat\/enviar-grupo\/?$/],
     ["PUT", /^\/api\/profile\/?$/],
     ["POST", /^\/api\/ia\/assistente\/ditado\/?$/],
+    ["PUT", /^\/api\/retiradas\/?$/], // painel inteiro de Retiradas e Cancelamentos (planilhas importadas)
 ];
 
 // JSON_LARGE_ROUTES="POST /api/foo,PUT /api/bar/\d+" adiciona rotas (regex após o método).
