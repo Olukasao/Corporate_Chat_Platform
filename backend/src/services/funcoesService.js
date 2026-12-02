@@ -11,7 +11,8 @@ export const MODULOS = [
     { id: "agenda", rotulo: "Agenda de Técnicos", grupo: "Operação" },
     { id: "contratacoes", rotulo: "Contratações", grupo: "Operação" },
     { id: "chamados", rotulo: "Chamados", grupo: "Operação" },
-    { id: "retiradas", rotulo: "Retiradas e Cancelamentos", grupo: "Operação" },
+    // "desde": módulo criado depois que alguns setores já tinham funções salvas; entra neles até o admin salvar de novo
+    { id: "retiradas", rotulo: "Retiradas e Cancelamentos", grupo: "Operação", desde: "2026-12-02" },
     { id: "rede", rotulo: "Rede (OLT)", grupo: "Operação" },
     { id: "tools", rotulo: "Ferramentas", grupo: "Operação" },
     { id: "terminal", rotulo: "Terminal", grupo: "Operação" },
@@ -42,6 +43,13 @@ export const garantirTabelaFuncoes = () => {
     return garantida;
 };
 
+/** Soma os módulos abertos criados depois que a configuração do setor foi salva (o admin ainda não teve como marcá-los). */
+const comNovos = (lista, atualizadoEm) => {
+    const quando = atualizadoEm ? new Date(atualizadoEm).getTime() : 0;
+    const novos = MODULOS.filter((m) => m.desde && !m.fechado && quando < new Date(`${m.desde}T00:00:00-03:00`).getTime()).map((m) => m.id);
+    return [...new Set([...lista, ...novos])];
+};
+
 const limpar = (lista) => [...new Set((Array.isArray(lista) ? lista : []).map(String).filter((id) => IDS.has(id)))];
 
 /** Módulos liberados para o usuário, ou null quando não há restrição. */
@@ -57,9 +65,9 @@ export const modulosDoUsuario = async (usuario) => {
     }
     if (!setorId) return PADRAO_ABERTO;
     await garantirTabelaFuncoes();
-    const [rows] = await db.query("SELECT modulos FROM workspace_funcoes_setor WHERE empresa_id = ? AND setor_id = ?", [empresaId, setorId]);
+    const [rows] = await db.query("SELECT modulos, atualizado_em FROM workspace_funcoes_setor WHERE empresa_id = ? AND setor_id = ?", [empresaId, setorId]);
     if (!rows[0]) return PADRAO_ABERTO;
-    try { return limpar(JSON.parse(rows[0].modulos)); } catch { return PADRAO_ABERTO; }
+    try { return comNovos(limpar(JSON.parse(rows[0].modulos)), rows[0].atualizado_em); } catch { return PADRAO_ABERTO; }
 };
 
 export const usuarioTemModulo = async (usuario, modulo) => {
@@ -70,9 +78,9 @@ export const usuarioTemModulo = async (usuario, modulo) => {
 export const listarFuncoes = async (empresaId) => {
     await garantirTabelaFuncoes();
     const [setores] = await db.query("SELECT id, nome FROM setores WHERE empresa_id = ? ORDER BY nome ASC", [empresaId]);
-    const [config] = await db.query("SELECT setor_id, modulos FROM workspace_funcoes_setor WHERE empresa_id = ?", [empresaId]);
+    const [config] = await db.query("SELECT setor_id, modulos, atualizado_em FROM workspace_funcoes_setor WHERE empresa_id = ?", [empresaId]);
     const [contagem] = await db.query("SELECT setor_id, COUNT(*) AS total FROM usuarios WHERE empresa_id = ? AND deletado_em IS NULL GROUP BY setor_id", [empresaId]);
-    const porSetor = new Map(config.map((c) => { try { return [c.setor_id, limpar(JSON.parse(c.modulos))]; } catch { return [c.setor_id, null]; } }));
+    const porSetor = new Map(config.map((c) => { try { return [c.setor_id, comNovos(limpar(JSON.parse(c.modulos)), c.atualizado_em)]; } catch { return [c.setor_id, null]; } }));
     const pessoas = new Map(contagem.map((c) => [c.setor_id, Number(c.total)]));
     return {
         modulos: MODULOS,
