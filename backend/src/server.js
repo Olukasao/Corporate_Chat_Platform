@@ -15,7 +15,7 @@ import db from './db/db.js';
 import { iniciarAvaliacoesNovas, SALA_AVALIACOES } from './services/avaliacoesSiteService.js';
 import { iniciarTrocasWifi, SALA_WIFI_TROCAS } from './services/wifiTrocasService.js';
 import { iniciarWifiMarketing, SALA_WIFI_MARKETING } from './services/wifiMarketingService.js';
-import { usuarioTemModulo } from './services/funcoesService.js';
+import { usuarioTemModulo, logarPessoasLiberadas } from './services/funcoesService.js';
 import { servicoSituacao } from './services/situacaoService.js';
 import { iniciarRegistroMassivos } from './services/massivosHistoricoService.js';
 import { iniciarRelatorioSemanal } from './services/relatorioSemanalService.js';
@@ -2227,6 +2227,7 @@ const iniciarServidor = async () => {
     await resetarUsuariosOnlineAoIniciar();
 
     server.listen(PORT, HOST, () => {
+        logarPessoasLiberadas();
         console.log(`🚀 Servidor Chat Interno rodando em http://${HOST}:${PORT}`);
         iniciarEscritorio();
     });

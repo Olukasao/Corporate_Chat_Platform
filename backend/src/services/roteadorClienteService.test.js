@@ -76,8 +76,13 @@ test("abrir: contrato inválido, sem token do agente e limite por minuto", async
 });
 
 test("módulo roteador é fechado: só admin, ou setor que foi marcado", async () => {
-    assert.equal(await modulosDoUsuario({ perfil: "admin" }), null);
-    const aberto = await modulosDoUsuario({ perfil: "user", setor_id: null, empresa_id: 1 });
+    const admin = await modulosDoUsuario({ perfil: "admin", nome: "Lucas", setor_id: 1, empresa_id: 1 });
+    assert.ok(admin.includes("roteador"));
+    assert.ok(!admin.includes("retiradas")); // retiradas é só de pessoas específicas
+    const carlos = await modulosDoUsuario({ perfil: "admin", nome: "Carlos Lacerda", setor_id: 1, empresa_id: 1 });
+    assert.ok(carlos.includes("retiradas"));
+    const aberto = await modulosDoUsuario({ perfil: "user", setor_id: null, empresa_id: 1, nome: "Diego" });
+    assert.ok(aberto.includes("retiradas"));
     assert.ok(aberto.includes("chamados"));
     assert.ok(!aberto.includes("roteador"));
 });

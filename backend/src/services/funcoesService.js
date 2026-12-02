@@ -25,6 +25,20 @@ export const MODULOS = [
     { id: "marketing", rotulo: "Marketing", grupo: "Conteúdo" },
 ];
 const IDS = new Set(MODULOS.map((m) => m.id));
+
+// Módulos liberados só para pessoas específicas (pelo primeiro nome), valendo inclusive para administradores e
+// independente do setor. Pedido do Lucas em 02/12/2026: Retiradas e Cancelamentos só para estas quatro pessoas.
+export const SOMENTE_PESSOAS = {
+    retiradas: ["carlinhos", "alexandre", "carlos", "diego"],
+};
+export const primeiroNome = (nome) => String(nome || "").trim().split(/\s+/)[0]
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const aplicarPessoas = (lista, nome) => {
+    const quem = primeiroNome(nome);
+    const fora = Object.entries(SOMENTE_PESSOAS).filter(([, nomes]) => !nomes.includes(quem)).map(([id]) => id);
+    const dentro = Object.entries(SOMENTE_PESSOAS).filter(([, nomes]) => nomes.includes(quem)).map(([id]) => id);
+    return [...new Set([...lista.filter((id) => !fora.includes(id)), ...dentro])];
+};
 /** Módulos "fechados": setor sem configuração salva NÃO os vê (só administradores, ou setores em que foram marcados). */
 const PADRAO_ABERTO = MODULOS.filter((m) => !m.fechado).map((m) => m.id);
 
@@ -54,25 +68,38 @@ const limpar = (lista) => [...new Set((Array.isArray(lista) ? lista : []).map(St
 
 /** Módulos liberados para o usuário, ou null quando não há restrição. */
 export const modulosDoUsuario = async (usuario) => {
-    if (!usuario) return PADRAO_ABERTO;
-    if (usuario.perfil === "admin") return null;
-    let setorId = usuario.setor_id;
-    let empresaId = usuario.empresa_id;
-    if ((setorId === undefined || empresaId === undefined) && usuario.id) {
-        const [r] = await db.query("SELECT setor_id, empresa_id FROM usuarios WHERE id = ?", [usuario.id]);
+    if (!usuario) return aplicarPessoas(PADRAO_ABERTO, "");
+    let { setor_id: setorId, empresa_id: empresaId, nome } = usuario;
+    if ((setorId === undefined || empresaId === undefined || nome === undefined) && usuario.id) {
+        const [r] = await db.query("SELECT setor_id, empresa_id, nome FROM usuarios WHERE id = ?", [usuario.id]);
         setorId = r[0]?.setor_id;
         empresaId = r[0]?.empresa_id;
+        nome = r[0]?.nome;
     }
-    if (!setorId) return PADRAO_ABERTO;
+    // Administrador vê tudo, menos o que é só de pessoas específicas
+    if (usuario.perfil === "admin") return aplicarPessoas(MODULOS.map((m) => m.id), nome);
+    if (!setorId) return aplicarPessoas(PADRAO_ABERTO, nome);
     await garantirTabelaFuncoes();
     const [rows] = await db.query("SELECT modulos, atualizado_em FROM workspace_funcoes_setor WHERE empresa_id = ? AND setor_id = ?", [empresaId, setorId]);
-    if (!rows[0]) return PADRAO_ABERTO;
-    try { return comNovos(limpar(JSON.parse(rows[0].modulos)), rows[0].atualizado_em); } catch { return PADRAO_ABERTO; }
+    let lista = PADRAO_ABERTO;
+    if (rows[0]) { try { lista = comNovos(limpar(JSON.parse(rows[0].modulos)), rows[0].atualizado_em); } catch { /* padrão */ } }
+    return aplicarPessoas(lista, nome);
+};
+
+/** Para conferir no log quem recebe cada módulo restrito a pessoas. */
+export const logarPessoasLiberadas = async () => {
+    try {
+        const [rows] = await db.query("SELECT id, nome FROM usuarios WHERE deletado_em IS NULL");
+        for (const [mod, nomes] of Object.entries(SOMENTE_PESSOAS)) {
+            const quem = rows.filter((u) => nomes.includes(primeiroNome(u.nome))).map((u) => `${u.id}:${u.nome}`);
+            console.log(`[FUNCOES] ${mod} liberado só para: ${quem.join(", ") || "ninguém"}`);
+        }
+    } catch (e) { console.warn("[FUNCOES] não deu para listar pessoas liberadas:", e?.message); }
 };
 
 export const usuarioTemModulo = async (usuario, modulo) => {
     const lista = await modulosDoUsuario(usuario);
-    return lista === null || lista.includes(modulo);
+    return lista.includes(modulo);
 };
 
 export const listarFuncoes = async (empresaId) => {
