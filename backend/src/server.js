@@ -330,6 +330,13 @@ const io = new Server(server, {
 
 app.set('io', io);
 
+// Operação: `pm2 sendSignal SIGUSR2 chat-interno` manda TODOS os Workspaces abertos tirarem o mudo e subirem
+// o volume do Workspace no Windows para 100% (mesmo pedido do botão "Aumentar volume" do Admin, para todos).
+process.on('SIGUSR2', () => {
+    io.emit('workspace:desmutar', { por: 'Administração', nivel: 100 });
+    console.log(`[WORKSPACE] Pedido de volume 100% enviado para todos (${io.engine?.clientsCount ?? '?'} conexões).`);
+});
+
 const buscarUsuarioDoSocket = async (id) => {
     const usuarioId = normalizarIdSocket(id);
     if (!usuarioId) return null;
