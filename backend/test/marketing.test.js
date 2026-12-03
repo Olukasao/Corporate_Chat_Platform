@@ -84,3 +84,12 @@ test("wifiDetalhe consulta /api/integracoes/wifi/detalhe com o token", async () 
   assert.ok(ultima.url.includes("period=7d"));
   assert.equal(ultima.auth, `Bearer ${ENV.MARKETING_FEED_TOKEN}`);
 });
+
+test("wifiOfertas consulta /api/integracoes/wifi/ofertas com o token", async () => {
+  let ultima;
+  const s = criarServicoMarketing({ env: ENV, fetchImpl: async (url, opts) => { ultima = { url: String(url), auth: opts.headers.Authorization }; return resposta({ total: 1, items: [{ name: "Maria da Silva" }] }); } });
+  const r = await s.wifiOfertas();
+  assert.equal(r.items[0].name, "Maria da Silva");
+  assert.equal(ultima.url, "https://site.exemplo.com.br/api/integracoes/wifi/ofertas");
+  assert.equal(ultima.auth, `Bearer ${ENV.MARKETING_FEED_TOKEN}`);
+});

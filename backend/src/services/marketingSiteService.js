@@ -48,6 +48,21 @@ export function criarServicoMarketing({ env = process.env, fetchImpl = globalThi
     const cache = new Map();
 
     return {
+        /** Nomes de quem aceitou promoções e ofertas no Wi-Fi público (aba Roteador público). */
+        async wifiOfertas() {
+            const cfg = lerConfigMarketing(env);
+            if (!cfg.url || !cfg.token) throw new ErroMarketing(503, "A integração com os dados do site ainda não foi configurada.");
+            const alvo = `${new URL(cfg.url).origin}/api/integracoes/wifi/ofertas`;
+            let resposta;
+            try {
+                resposta = await fetchImpl(alvo, { headers: { Authorization: `Bearer ${cfg.token}`, Accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS), redirect: "error" });
+            } catch {
+                throw new ErroMarketing(502, "O site não respondeu. Tente novamente em instantes.");
+            }
+            if (resposta.status === 401) throw new ErroMarketing(502, "O site recusou o acesso: confira o token da integração.");
+            if (!resposta.ok) throw new ErroMarketing(502, "O site não conseguiu gerar a lista agora.");
+            return resposta.json();
+        },
         configurado: () => {
             const { url, token } = lerConfigMarketing(env);
             return Boolean(url && token);
