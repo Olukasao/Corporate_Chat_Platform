@@ -28,6 +28,7 @@ import oltRoutes from "./oltRoutes.js";
 import bmpRoutes from "./bmpRoutes.js";
 import rouletteRoutes from "./rouletteRoutes.js";
 import cursosRoutes from "./cursosRoutes.js";
+import acervoRoutes from "./acervoRoutes.js";
 import lembretesRoutes from "./lembretesRoutes.js";
 import marketingRoutes from "./marketingRoutes.js";
 import iaResumoRoutes from "./iaResumoRoutes.js";
@@ -18194,6 +18195,7 @@ route.get("/controle-operacional/tecnico/:id", authMiddleware, requireAdmin, req
 
 // Antes das rotas que aplicam autenticação a tudo (a verificação de certificado é pública).
 route.use("/cursos", cursosRoutes);
+route.use("/acervo", acervoRoutes);
 route.use("/marketing", marketingRoutes);
 route.use("/ia/assistente", assistenteRoutes);
 route.use("/lembretes", lembretesRoutes);

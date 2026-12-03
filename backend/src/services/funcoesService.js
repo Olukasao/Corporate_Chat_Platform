@@ -23,6 +23,7 @@ export const MODULOS = [
     { id: "suporte", rotulo: "Suporte T.I.", grupo: "Operação" },
     { id: "cursos", rotulo: "Cursos", grupo: "Conteúdo" },
     { id: "marketing", rotulo: "Marketing", grupo: "Conteúdo" },
+    { id: "acervo", rotulo: "Acervo", grupo: "Conteúdo", desde: "2026-12-03" },
 ];
 const IDS = new Set(MODULOS.map((m) => m.id));
 
