@@ -226,8 +226,17 @@ router.get("/posts", rota(async (req, res) => {
         `${SELECT} WHERE p.deletado_em IS NULL AND (p.empresa_id <=> ?) ORDER BY p.fixado DESC, p.id DESC LIMIT 500`,
         [req.user.id, req.user.empresa_id ?? null],
     );
+    // Foto de perfil de cada autor, uma vez só (fica no banco como data URL; repetir em cada publicação pesaria).
+    const autores = [...new Set(rows.map((r) => Number(r.autor_id)).filter(Boolean))];
+    const avatares = {};
+    if (autores.length) {
+        try { // a foto é só enfeite: se a consulta falhar, a lista sai igual, sem fotos
+            const [us] = await db.query("SELECT id, avatar FROM usuarios WHERE id IN (?)", [autores]);
+            for (const u of us) if (typeof u.avatar === "string" && /^(data:image\/|https?:\/\/)/.test(u.avatar)) avatares[u.id] = u.avatar;
+        } catch (e) { console.error("[acervo] fotos de perfil:", e?.message); }
+    }
     res.setHeader("Cache-Control", "no-store");
-    res.json({ itens: rows.map((r) => linhaParaItem(r, req.user, exp)), expiraEm: exp });
+    res.json({ itens: rows.map((r) => linhaParaItem(r, req.user, exp)), avatares, expiraEm: exp });
 }));
 
 function assinaturaOk(buf, ext) {
