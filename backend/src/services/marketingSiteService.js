@@ -53,10 +53,22 @@ export function criarServicoMarketing({ env = process.env, fetchImpl = globalThi
             return Boolean(url && token);
         },
         async resumo(query) {
-            const { url, token } = lerConfigMarketing(env);
+            return consultar(query, "resumo");
+        },
+        /** Detalhe do Wi-Fi público (horas, dias, sessões) para a aba Roteador público. */
+        async wifiDetalhe(query) {
+            return consultar(query, "detalhe");
+        }
+    };
+
+    async function consultar(query, tipo) {
+        {
+            const cfg = lerConfigMarketing(env);
+            const { token } = cfg;
+            const url = tipo === "detalhe" && cfg.url ? `${new URL(cfg.url).origin}/api/integracoes/wifi/detalhe` : cfg.url;
             if (!url || !token) throw new ErroMarketing(503, "A integração com os dados do site ainda não foi configurada.");
             const consulta = validarConsulta(query);
-            const chave = JSON.stringify(consulta);
+            const chave = tipo + JSON.stringify(consulta);
             const guardado = cache.get(chave);
             if (guardado && agora() - guardado.em < CACHE_MS) return { ...guardado.dados, emCache: true };
 
@@ -79,5 +91,5 @@ export function criarServicoMarketing({ env = process.env, fetchImpl = globalThi
             if (cache.size > 40) cache.clear();
             return { ...dados, emCache: false };
         }
-    };
+    }
 }

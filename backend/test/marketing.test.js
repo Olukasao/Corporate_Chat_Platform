@@ -74,3 +74,13 @@ test("rota: só admin e admin_comercial veem; sem login nada", async () => {
   assert.equal(await ver("usuario", "/site/status"), 200);
   server.close();
 });
+
+test("wifiDetalhe consulta /api/integracoes/wifi/detalhe com o token", async () => {
+  let ultima;
+  const s = criarServicoMarketing({ env: ENV, fetchImpl: async (url, opts) => { ultima = { url: String(url), auth: opts.headers.Authorization }; return resposta({ totals: { sessions: 3 } }); } });
+  const r = await s.wifiDetalhe({ periodo: "7d" });
+  assert.equal(r.totals.sessions, 3);
+  assert.ok(ultima.url.startsWith("https://site.exemplo.com.br/api/integracoes/wifi/detalhe?"));
+  assert.ok(ultima.url.includes("period=7d"));
+  assert.equal(ultima.auth, `Bearer ${ENV.MARKETING_FEED_TOKEN}`);
+});
