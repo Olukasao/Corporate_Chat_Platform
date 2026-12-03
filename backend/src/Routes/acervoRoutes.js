@@ -64,6 +64,11 @@ function garantirSchema() {
         } catch (e) {
             if (e?.errno !== 1060) throw e; // 1060 = a coluna já existe
         }
+        try {
+            await db.query("ALTER TABLE acervo_posts ADD COLUMN marca VARCHAR(20) NULL");
+        } catch (e) {
+            if (e?.errno !== 1060) throw e;
+        }
         await db.query(`CREATE TABLE IF NOT EXISTS acervo_curtidas (
             post_id BIGINT NOT NULL,
             usuario_id INT NOT NULL,
@@ -89,6 +94,15 @@ const idParam = (v) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0
 const numeroOuNulo = (v) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 && n < 20000 ? n : null; };
 
 // --- links assinados (a tag <img>/<video> não manda o login) -----------------------------
+
+// Empresas do grupo: a publicação pode ser marcada com uma delas (aba própria no Acervo).
+const MARCAS = ["acessanet", "projecta"];
+const marcaDe = (v) => {
+    if (v === undefined || v === null || v === "") return null;
+    const m = String(v).trim().toLowerCase();
+    if (!MARCAS.includes(m)) falha(400, "Empresa inválida.");
+    return m;
+};
 
 const assinar = (id, exp) => crypto.createHmac("sha256", getJwtSecret()).update(`acervo:${id}:${exp}`).digest("base64url");
 const urlArquivo = (id, exp) => `/api/acervo/arquivos/${id}?e=${exp}&t=${assinar(id, exp)}`;
@@ -140,6 +154,7 @@ const linhaParaItem = (r, user, exp) => ({
     atualizadoEm: r.atualizado_em,
     fixado: !!r.fixado,
     pastaId: r.pasta_id == null ? null : Number(r.pasta_id),
+    marca: r.marca || null,
     largura: r.largura,
     altura: r.altura,
     tamanho: Number(r.tamanho),
@@ -284,11 +299,12 @@ router.post("/posts", (req, res, next) => {
         if (info.tipo === "imagem" && f.size > MAX_IMAGEM) falha(400, "A imagem passa de 40 MB.");
         const legenda = String(req.body.legenda || "").trim().slice(0, MAX_LEGENDA);
         const pastaId = req.body.pastaId ? (await pastaDaEmpresa(req, idParam(req.body.pastaId))).id : null;
+        const marca = marcaDe(req.body.marca);
         const rel = path.relative(ACERVO_ROOT, f.path).split(path.sep).join("/");
         const nome = Buffer.from(f.originalname, "latin1").toString("utf8").slice(0, 200) || `arquivo${ext}`;
         const [r] = await db.query(
-            "INSERT INTO acervo_posts (empresa_id, autor_id, legenda, tipo, caminho, mime, nome_original, tamanho, largura, altura, pasta_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            [req.user.empresa_id ?? null, req.user.id, legenda || null, info.tipo, rel, info.mime, nome, f.size, numeroOuNulo(req.body.largura), numeroOuNulo(req.body.altura), pastaId],
+            "INSERT INTO acervo_posts (empresa_id, autor_id, legenda, tipo, caminho, mime, nome_original, tamanho, largura, altura, pasta_id, marca) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            [req.user.empresa_id ?? null, req.user.id, legenda || null, info.tipo, rel, info.mime, nome, f.size, numeroOuNulo(req.body.largura), numeroOuNulo(req.body.altura), pastaId, marca],
         );
         const [[linha]] = await db.query(`${SELECT} WHERE p.id = ?`, [req.user.id, r.insertId]);
         res.status(201).json(linhaParaItem(linha, req.user, Math.floor(Date.now() / 1000) + 6 * 3600));
@@ -315,6 +331,7 @@ router.patch("/posts/:id", rota(async (req, res) => {
         const destino = req.body.pastaId === null ? null : (await pastaDaEmpresa(req, idParam(req.body.pastaId))).id;
         sets.push("pasta_id = ?"); vals.push(destino);
     }
+    if (req.body.marca !== undefined) { sets.push("marca = ?"); vals.push(marcaDe(req.body.marca)); }
     if (!sets.length) falha(400, "Nada para alterar.");
     await db.query(`UPDATE acervo_posts SET ${sets.join(", ")} WHERE id = ?`, [...vals, p.id]);
     const [[linha]] = await db.query(`${SELECT} WHERE p.id = ?`, [req.user.id, p.id]);

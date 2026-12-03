@@ -155,3 +155,18 @@ test("pastas: só o designer organiza; publicar e mover; apagar devolve à raiz"
   ps = (await chamar("maria", "GET", "/pastas")).body.itens;
   assert.deepEqual(ps.map((p) => p.nome), ["Redes sociais"]);
 });
+
+test("empresa: marca ao publicar, troca depois, rejeita valor inválido (só acessanet e projecta)", opts, async () => {
+  assert.equal((await enviar("lucas", "e.png", PNG, { marca: "kollect" })).status, 400);
+  assert.equal((await enviar("lucas", "e.png", PNG, { marca: "xyz" })).status, 400);
+  const a = (await enviar("lucas", "e.png", PNG, { marca: "projecta" })).body;
+  const b = (await enviar("lucas", "f.png", PNG)).body;
+  assert.equal(a.marca, "projecta");
+  assert.equal(b.marca, null);
+  assert.equal((await chamar("maria", "PATCH", `/posts/${b.id}`, { marca: "acessanet" })).status, 403);
+  assert.equal((await chamar("lucas", "PATCH", `/posts/${b.id}`, { marca: "kollect" })).status, 400);
+  assert.equal((await chamar("lucas", "PATCH", `/posts/${b.id}`, { marca: "acessanet" })).body.marca, "acessanet");
+  assert.equal((await chamar("lucas", "PATCH", `/posts/${a.id}`, { marca: null })).body.marca, null);
+  const itens = (await chamar("maria", "GET", "/posts")).body.itens;
+  assert.equal(itens.find((p) => p.id === b.id).marca, "acessanet");
+});
