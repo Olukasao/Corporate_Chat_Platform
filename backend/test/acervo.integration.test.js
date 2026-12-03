@@ -120,3 +120,38 @@ test("curtir alterna; legenda e fixar só do dono; excluir apaga o arquivo", opt
   assert.ok(!fs.existsSync(arquivo));
   assert.equal((await chamar("maria", "GET", "/posts")).body.itens.length, 0);
 });
+
+test("pastas: só o designer organiza; publicar e mover; apagar devolve à raiz", opts, async () => {
+  assert.equal((await chamar("maria", "POST", "/pastas", { nome: "Natal" })).status, 403);
+  assert.equal((await chamar("lucas", "POST", "/pastas", { nome: "   " })).status, 400);
+  const nat = await chamar("lucas", "POST", "/pastas", { nome: "  Natal   2026 " });
+  assert.equal(nat.status, 201);
+  assert.equal(nat.body.nome, "Natal 2026");
+  assert.equal((await chamar("lucas", "POST", "/pastas", { nome: "Natal 2026" })).status, 409);
+  const redes = (await chamar("lucas", "POST", "/pastas", { nome: "Redes" })).body;
+  assert.equal((await chamar("lucas", "PATCH", `/pastas/${redes.id}`, { nome: "Natal 2026" })).status, 409);
+  assert.equal((await chamar("lucas", "PATCH", `/pastas/${redes.id}`, { nome: "Redes sociais" })).body.nome, "Redes sociais");
+
+  assert.equal((await enviar("lucas", "a.png", PNG, { pastaId: "9999" })).status, 404);
+  const a = (await enviar("lucas", "a.png", PNG, { pastaId: String(nat.body.id) })).body;
+  const b = (await enviar("lucas", "b.png", PNG)).body;
+  assert.equal(a.pastaId, nat.body.id);
+  assert.equal(b.pastaId, null);
+
+  let ps = (await chamar("maria", "GET", "/pastas")).body.itens;
+  assert.equal(ps.length, 2);
+  const n = ps.find((p) => p.id === nat.body.id);
+  assert.equal(n.total, 1);
+  assert.equal((await fetch(base + n.capa.url)).status, 200);
+
+  assert.equal((await chamar("maria", "PATCH", `/posts/${b.id}`, { pastaId: redes.id })).status, 403);
+  assert.equal((await chamar("lucas", "PATCH", `/posts/${b.id}`, { pastaId: 9999 })).status, 404);
+  assert.equal((await chamar("lucas", "PATCH", `/posts/${b.id}`, { pastaId: redes.id })).body.pastaId, redes.id);
+
+  assert.equal((await chamar("maria", "DELETE", `/pastas/${nat.body.id}`)).status, 403);
+  assert.equal((await chamar("lucas", "DELETE", `/pastas/${nat.body.id}`)).status, 200);
+  const itens = (await chamar("maria", "GET", "/posts")).body.itens;
+  assert.equal(itens.find((p) => p.id === a.id).pastaId, null);
+  ps = (await chamar("maria", "GET", "/pastas")).body.itens;
+  assert.deepEqual(ps.map((p) => p.nome), ["Redes sociais"]);
+});

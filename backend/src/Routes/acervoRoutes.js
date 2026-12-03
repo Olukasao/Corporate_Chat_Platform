@@ -50,6 +50,20 @@ function garantirSchema() {
             deletado_em TIMESTAMP NULL,
             INDEX idx_acervo_lista (empresa_id, deletado_em, fixado, id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+        await db.query(`CREATE TABLE IF NOT EXISTS acervo_pastas (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            empresa_id INT NULL,
+            nome VARCHAR(60) NOT NULL,
+            criado_por INT NOT NULL,
+            criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            deletado_em TIMESTAMP NULL,
+            INDEX idx_acervo_pastas (empresa_id, deletado_em)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+        try {
+            await db.query("ALTER TABLE acervo_posts ADD COLUMN pasta_id BIGINT NULL, ADD INDEX idx_acervo_pasta (pasta_id)");
+        } catch (e) {
+            if (e?.errno !== 1060) throw e; // 1060 = a coluna já existe
+        }
         await db.query(`CREATE TABLE IF NOT EXISTS acervo_curtidas (
             post_id BIGINT NOT NULL,
             usuario_id INT NOT NULL,
@@ -125,6 +139,7 @@ const linhaParaItem = (r, user, exp) => ({
     criadoEm: r.criado_em,
     atualizadoEm: r.atualizado_em,
     fixado: !!r.fixado,
+    pastaId: r.pasta_id == null ? null : Number(r.pasta_id),
     largura: r.largura,
     altura: r.altura,
     tamanho: Number(r.tamanho),
@@ -140,6 +155,70 @@ const SELECT = `SELECT p.*, u.nome AS autor_nome,
     (SELECT COUNT(*) FROM acervo_curtidas c WHERE c.post_id = p.id) AS curtidas,
     (SELECT COUNT(*) FROM acervo_curtidas c WHERE c.post_id = p.id AND c.usuario_id = ?) AS curtiu
   FROM acervo_posts p LEFT JOIN usuarios u ON u.id = p.autor_id`;
+
+// --- pastas (um nível; só os publicadores criam, renomeiam e apagam) -----------------------
+
+const nomePasta = (v) => {
+    const n = String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!n) falha(400, "Dê um nome para a pasta.");
+    return n;
+};
+async function pastaDaEmpresa(req, id) {
+    const [[p]] = await db.query("SELECT id, nome FROM acervo_pastas WHERE id = ? AND deletado_em IS NULL AND (empresa_id <=> ?)", [id, req.user.empresa_id ?? null]);
+    if (!p) falha(404, "Pasta não encontrada.");
+    return p;
+}
+async function nomeLivre(req, nome, exceto = 0) {
+    const [[x]] = await db.query("SELECT id FROM acervo_pastas WHERE nome = ? AND id <> ? AND deletado_em IS NULL AND (empresa_id <=> ?) LIMIT 1", [nome, exceto, req.user.empresa_id ?? null]);
+    if (x) falha(409, "Já existe uma pasta com esse nome.");
+}
+const exigePublicador = (req) => { if (!podePublicar(req.user)) falha(403, "Só o designer organiza as pastas."); };
+
+async function listarPastas(req) {
+    const exp = Math.floor(Date.now() / 1000) + 6 * 3600;
+    const [rows] = await db.query(
+        `SELECT f.id, f.nome, f.criado_em,
+            (SELECT COUNT(*) FROM acervo_posts p WHERE p.pasta_id = f.id AND p.deletado_em IS NULL) AS total,
+            (SELECT p.id FROM acervo_posts p WHERE p.pasta_id = f.id AND p.deletado_em IS NULL ORDER BY p.fixado DESC, p.id DESC LIMIT 1) AS capa_id,
+            (SELECT p.tipo FROM acervo_posts p WHERE p.pasta_id = f.id AND p.deletado_em IS NULL ORDER BY p.fixado DESC, p.id DESC LIMIT 1) AS capa_tipo
+         FROM acervo_pastas f WHERE f.deletado_em IS NULL AND (f.empresa_id <=> ?) ORDER BY f.nome`,
+        [req.user.empresa_id ?? null],
+    );
+    return rows.map((r) => ({
+        id: Number(r.id), nome: r.nome, total: Number(r.total), criadaEm: r.criado_em,
+        capa: r.capa_id ? { tipo: r.capa_tipo, url: urlArquivo(r.capa_id, exp) } : null,
+    }));
+}
+
+router.get("/pastas", rota(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ itens: await listarPastas(req) });
+}));
+
+router.post("/pastas", rota(async (req, res) => {
+    exigePublicador(req);
+    const nome = nomePasta(req.body?.nome);
+    await nomeLivre(req, nome);
+    const [r] = await db.query("INSERT INTO acervo_pastas (empresa_id, nome, criado_por) VALUES (?,?,?)", [req.user.empresa_id ?? null, nome, req.user.id]);
+    res.status(201).json({ id: Number(r.insertId), nome, total: 0, capa: null });
+}));
+
+router.patch("/pastas/:id", rota(async (req, res) => {
+    exigePublicador(req);
+    const p = await pastaDaEmpresa(req, idParam(req.params.id));
+    const nome = nomePasta(req.body?.nome);
+    await nomeLivre(req, nome, p.id);
+    await db.query("UPDATE acervo_pastas SET nome = ? WHERE id = ?", [nome, p.id]);
+    res.json({ id: Number(p.id), nome });
+}));
+
+router.delete("/pastas/:id", rota(async (req, res) => {
+    exigePublicador(req);
+    const p = await pastaDaEmpresa(req, idParam(req.params.id));
+    await db.query("UPDATE acervo_posts SET pasta_id = NULL WHERE pasta_id = ?", [p.id]); // as publicações voltam para a raiz
+    await db.query("UPDATE acervo_pastas SET deletado_em = NOW() WHERE id = ?", [p.id]);
+    res.json({ ok: true });
+}));
 
 router.get("/posts", rota(async (req, res) => {
     const exp = Math.floor(Date.now() / 1000) + 6 * 3600;
@@ -195,11 +274,12 @@ router.post("/posts", (req, res, next) => {
         if (!assinaturaOk(cab, ext)) falha(400, "O arquivo não parece ser do formato informado.");
         if (info.tipo === "imagem" && f.size > MAX_IMAGEM) falha(400, "A imagem passa de 40 MB.");
         const legenda = String(req.body.legenda || "").trim().slice(0, MAX_LEGENDA);
+        const pastaId = req.body.pastaId ? (await pastaDaEmpresa(req, idParam(req.body.pastaId))).id : null;
         const rel = path.relative(ACERVO_ROOT, f.path).split(path.sep).join("/");
         const nome = Buffer.from(f.originalname, "latin1").toString("utf8").slice(0, 200) || `arquivo${ext}`;
         const [r] = await db.query(
-            "INSERT INTO acervo_posts (empresa_id, autor_id, legenda, tipo, caminho, mime, nome_original, tamanho, largura, altura) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            [req.user.empresa_id ?? null, req.user.id, legenda || null, info.tipo, rel, info.mime, nome, f.size, numeroOuNulo(req.body.largura), numeroOuNulo(req.body.altura)],
+            "INSERT INTO acervo_posts (empresa_id, autor_id, legenda, tipo, caminho, mime, nome_original, tamanho, largura, altura, pasta_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            [req.user.empresa_id ?? null, req.user.id, legenda || null, info.tipo, rel, info.mime, nome, f.size, numeroOuNulo(req.body.largura), numeroOuNulo(req.body.altura), pastaId],
         );
         const [[linha]] = await db.query(`${SELECT} WHERE p.id = ?`, [req.user.id, r.insertId]);
         res.status(201).json(linhaParaItem(linha, req.user, Math.floor(Date.now() / 1000) + 6 * 3600));
@@ -222,6 +302,10 @@ router.patch("/posts/:id", rota(async (req, res) => {
     const sets = [], vals = [];
     if (req.body.legenda !== undefined) { sets.push("legenda = ?"); vals.push(String(req.body.legenda || "").trim().slice(0, MAX_LEGENDA) || null); }
     if (req.body.fixado !== undefined) { sets.push("fixado = ?"); vals.push(req.body.fixado ? 1 : 0); }
+    if (req.body.pastaId !== undefined) {
+        const destino = req.body.pastaId === null ? null : (await pastaDaEmpresa(req, idParam(req.body.pastaId))).id;
+        sets.push("pasta_id = ?"); vals.push(destino);
+    }
     if (!sets.length) falha(400, "Nada para alterar.");
     await db.query(`UPDATE acervo_posts SET ${sets.join(", ")} WHERE id = ?`, [...vals, p.id]);
     const [[linha]] = await db.query(`${SELECT} WHERE p.id = ?`, [req.user.id, p.id]);
