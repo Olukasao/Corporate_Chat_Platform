@@ -114,21 +114,28 @@ export function criarRotasChamados({ auth = authMiddleware, servico = criarServi
             if (req.user.perfil !== "admin") return res.status(403).json({ error: "Só administradores notificam a equipe." });
             const protocolo = String(req.body?.protocolo || "").trim().slice(0, 40);
             if (!protocolo) return res.status(400).json({ error: "Dados inválidos." });
-            const chave = `${req.user.empresa_id}:${protocolo}`;
+            const comResumo = req.body?.comResumo === true;
+            const chave = `${req.user.empresa_id}:${protocolo}${comResumo ? ":resumo" : ""}`;
             if (Date.now() - (ultimaNotificacao.get(chave) || 0) < 60_000) return res.status(429).json({ error: "Esta avaliação acabou de ser enviada. Espere 1 minuto para enviar de novo." });
             const { itens } = await avaliacoes.listar("90d");
             const alvo = itens.find((i) => i.protocolo === protocolo);
             if (!alvo) return res.status(404).json({ error: "Avaliação não encontrada nos últimos 90 dias." });
+            // com resumo: busca de novo no SGP (nunca confia no texto vindo da tela) e manda junto com o aviso
+            let resumo = null;
+            if (comResumo) {
+                if (alvo.nota >= 5) return res.status(400).json({ error: "Só avaliações abaixo de 5 estrelas têm resumo." });
+                resumo = await avaliacaoChamado.resumo(alvo);
+            }
             const io = req.app?.get?.("io");
             const sala = `empresa_${req.user.empresa_id}`;
             const sockets = io ? await io.in(sala).fetchSockets() : [];
             const pessoas = new Set(sockets.map((s) => String(s.data?.usuarioId ?? s.data?.userId ?? s.id)));
-            io?.to(sala).emit("avaliacoes:notificada", { item: { protocolo: alvo.protocolo, nota: alvo.nota, comentario: alvo.comentario, tecnico: alvo.tecnico, cliente: alvo.cliente, assunto: alvo.assunto, respondidoEm: alvo.respondidoEm }, por: req.user.nome || "" });
+            io?.to(sala).emit("avaliacoes:notificada", { item: { protocolo: alvo.protocolo, nota: alvo.nota, comentario: alvo.comentario, tecnico: alvo.tecnico, cliente: alvo.cliente, assunto: alvo.assunto, respondidoEm: alvo.respondidoEm, ...(resumo ? { resumo: resumo.texto, chamadoStatus: resumo.status, comentarioChamado: resumo.comentario } : {}) }, por: req.user.nome || "" });
             ultimaNotificacao.set(chave, Date.now());
             if (ultimaNotificacao.size > 200) ultimaNotificacao.clear();
             res.json({ ok: true, alcancados: pessoas.size });
         } catch (e) {
-            if (e instanceof ErroMarketing) return res.status(e.status).json({ error: e.message });
+            if (e instanceof ErroMarketing || e?.status) return res.status(e.status || 502).json({ error: e.message });
             console.error("[chamados] notificar:", e?.message);
             res.status(500).json({ error: "Não foi possível enviar a notificação." });
         }
