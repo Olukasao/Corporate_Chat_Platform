@@ -4,10 +4,11 @@ import authMiddleware from "../middlewares/middleware.js";
 import { criarServicoChamados } from "../services/chamadosSiteService.js";
 import { destacar, listarDestaques, protocolosDestacados, removerDestaque } from "../services/avaliacoesDestaquesService.js";
 import { criarServicoAvaliacoes } from "../services/avaliacoesSiteService.js";
+import { criarServicoAvaliacaoChamado } from "../services/avaliacaoChamadoService.js";
 import { criarServicoTrocasWifi } from "../services/wifiTrocasService.js";
 import { ErroMarketing } from "../services/marketingSiteService.js";
 
-export function criarRotasChamados({ auth = authMiddleware, servico = criarServicoChamados(), avaliacoes = criarServicoAvaliacoes(), trocasWifi = criarServicoTrocasWifi() } = {}) {
+export function criarRotasChamados({ auth = authMiddleware, servico = criarServicoChamados(), avaliacoes = criarServicoAvaliacoes(), avaliacaoChamado = criarServicoAvaliacaoChamado(), trocasWifi = criarServicoTrocasWifi() } = {}) {
     const router = Router();
     router.use(auth);
 
@@ -74,6 +75,24 @@ export function criarRotasChamados({ auth = authMiddleware, servico = criarServi
             if (e instanceof ErroMarketing) return res.status(e.status).json({ error: e.message });
             console.error("[chamados] avaliações:", e?.message);
             res.status(500).json({ error: "Não foi possível carregar as avaliações." });
+        }
+    });
+
+    // Avaliação abaixo de 5: situação do chamado no SGP + último comentário, já no texto que a equipe cola nos grupos.
+    router.get("/avaliacoes/:protocolo/resumo", async (req, res) => {
+        try {
+            res.setHeader("Cache-Control", "no-store");
+            const protocolo = String(req.params.protocolo || "").trim();
+            if (!/^\d{4,40}$/.test(protocolo)) return res.status(400).json({ error: "Protocolo inválido." });
+            const { itens } = await avaliacoes.listar("365d");
+            const alvo = itens.find((i) => i.protocolo === protocolo);
+            if (!alvo) return res.status(404).json({ error: "Avaliação não encontrada." });
+            if (alvo.nota >= 5) return res.status(400).json({ error: "Só avaliações abaixo de 5 estrelas têm resumo." });
+            res.json({ nota: alvo.nota, avaliacaoComentario: alvo.comentario, ...(await avaliacaoChamado.resumo(alvo)) });
+        } catch (e) {
+            if (e instanceof ErroMarketing || e?.status) return res.status(e.status || 502).json({ error: e.message });
+            console.error("[chamados] resumo da avaliação:", e?.message);
+            res.status(502).json({ error: "O SGP não respondeu agora. Tente de novo em instantes." });
         }
     });
 

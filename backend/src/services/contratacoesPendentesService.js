@@ -22,6 +22,8 @@ const TIMEOUT_MS = 10_000;
 export const SALA_CONTRATACOES = "contratacoes";
 const EVENTO_RESUMO = "contratacoes:resumo";
 const EVENTO_NOVO = "contratacoes:novo";
+const EVENTO_MUDANCA = "contratacoes:mudanca";
+const EVENTO_PARADO = "contratacoes:parado";
 
 const texto = (valor, limite = 80) => String(valor || "").trim().slice(0, limite);
 
@@ -63,6 +65,22 @@ export function normalizarAndamento(payload = {}) {
         .slice(0, 150);
 }
 
+/** Pedidos cuja situação mudou desde a leitura anterior; `anteriores` null = primeira leitura (nada é "mudança"). */
+export function selecionarMudancas(andamento, anteriores) {
+    if (!anteriores) return [];
+    return andamento
+        .filter((i) => anteriores.has(i.id) ? anteriores.get(i.id) !== i.status : false)
+        .map((i) => ({ ...i, anterior: anteriores.get(i.id) }));
+}
+
+/** Pedidos "novos" parados há `limiteMin` minutos ou mais e ainda não avisados. */
+export function selecionarParados(itens, jaAvisados, agora = Date.now(), limiteMin = 120) {
+    return itens.filter((i) => {
+        const t = Date.parse(i.criadoEm);
+        return Number.isFinite(t) && agora - t >= limiteMin * 60_000 && !jaAvisados.has(i.id);
+    });
+}
+
 /** Pedidos mais novos que o último id visto; `ultimoVisto` null = primeira leitura (nada é "novo"). */
 export function selecionarNovos(itens, ultimoVisto) {
     if (ultimoVisto === null) return [];
@@ -83,6 +101,8 @@ export function iniciarContratacoesPendentes(io, { buscar = fetch } = {}) {
     }
 
     let ultimoVisto = null;
+    let statusVistos = null; // id -> status; null até a primeira leitura (sem aviso do que já existia)
+    let paradosAvisados = null;
     let assinatura = "";
     let parado = false;
     let timer;
@@ -118,9 +138,18 @@ export function iniciarContratacoesPendentes(io, { buscar = fetch } = {}) {
                 if (r2.ok) andamento = normalizarAndamento(await r2.json());
             } catch { /* mantém o anterior */ }
 
+            const mudancas = selecionarMudancas(andamento, statusVistos);
+            statusVistos = new Map([...itens.map((i) => [i.id, "novo"]), ...andamento.map((i) => [i.id, i.status])]);
+            // Pedidos que (re)aparecem como "novo" saem da lista de avisados; o que já estava parado ao subir o chat não avisa.
+            const parados = selecionarParados(itens, paradosAvisados ?? new Set(itens.map((i) => i.id)));
+            paradosAvisados = new Set([...(paradosAvisados ?? []), ...parados.map((i) => i.id), ...(paradosAvisados ? [] : itens.map((i) => i.id))]);
+            for (const id of [...paradosAvisados]) if (!itens.some((i) => i.id === id)) paradosAvisados.delete(id);
+
             estado = { conectado: true, pendentes, itens, andamento, atualizadoEm: new Date().toISOString() };
             publicar();
             if (novos.length) io.to(SALA_CONTRATACOES).emit(EVENTO_NOVO, { itens: novos });
+            if (mudancas.length) io.to(SALA_CONTRATACOES).emit(EVENTO_MUDANCA, { itens: mudancas });
+            if (parados.length) io.to(SALA_CONTRATACOES).emit(EVENTO_PARADO, { itens: parados });
         } catch (err) {
             if (estado.conectado) console.error("Contratações: site indisponível:", err.message);
             estado = { ...estado, conectado: false };
