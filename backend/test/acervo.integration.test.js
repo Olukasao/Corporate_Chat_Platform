@@ -170,3 +170,32 @@ test("empresa: marca ao publicar, troca depois, rejeita valor inválido (só ace
   const itens = (await chamar("maria", "GET", "/posts")).body.itens;
   assert.equal(itens.find((p) => p.id === b.id).marca, "acessanet");
 });
+
+test("carrossel: várias mídias numa publicação, cada uma com link e zip com todas", opts, async () => {
+  const fd = new FormData();
+  fd.append("legenda", "kit");
+  for (const n of ["a.png", "b.png", "a.png"]) fd.append("arquivo", new Blob([PNG]), n);
+  for (const w of [10, 20, 30]) fd.append("largura", String(w));
+  const r = await fetch(`${base}/api/acervo/posts`, { method: "POST", headers: { authorization: `Bearer ${tokens.lucas}` }, body: fd });
+  assert.equal(r.status, 201);
+  const p = await r.json();
+  assert.equal(p.midias.length, 3);
+  assert.deepEqual(p.midias.map((m) => m.largura), [10, 20, 30]);
+  for (const m of p.midias) {
+    const x = await fetch(base + m.url);
+    assert.equal(x.status, 200);
+    assert.deepEqual(Buffer.from(await x.arrayBuffer()), PNG);
+    assert.match((await fetch(base + m.urlDownload)).headers.get("content-disposition"), /^attachment/);
+  }
+  assert.equal((await fetch(base + p.midias[1].url.replace(/t=./, "t=Z"))).status, 403);
+  const z = await fetch(base + p.urlZip);
+  assert.equal(z.status, 200);
+  assert.equal(z.headers.get("content-type"), "application/zip");
+  const JSZip = (await import("jszip")).default;
+  const zip = await JSZip.loadAsync(Buffer.from(await z.arrayBuffer()));
+  assert.deepEqual(Object.keys(zip.files).sort(), ["a (2).png", "a.png", "b.png"]);
+  const lista = (await chamar("maria", "GET", "/posts")).body.itens.find((i) => i.id === p.id);
+  assert.equal(lista.midias.length, 3);
+  assert.equal((await chamar("lucas", "DELETE", `/posts/${p.id}`)).status, 200);
+  assert.equal((await fetch(base + p.midias[1].url)).status, 404);
+});

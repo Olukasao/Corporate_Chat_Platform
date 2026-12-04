@@ -6,6 +6,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { Router } from "express";
 import multer from "multer";
+import archiver from "archiver";
 import db from "../db/db.js";
 import authMiddleware from "../middlewares/middleware.js";
 import { getJwtSecret } from "../config/authSecrets.js";
@@ -25,6 +26,7 @@ const TIPOS = {
 const MAX_IMAGEM = 40 * 1024 * 1024;
 const MAX_VIDEO = 400 * 1024 * 1024;
 const MAX_LEGENDA = 2200;
+const MAX_MIDIAS = 10; // arquivos por publicação (carrossel)
 
 class Erro extends Error { constructor(status, mensagem) { super(mensagem); this.status = status; } }
 const falha = (status, msg) => { throw new Erro(status, msg); };
@@ -69,6 +71,20 @@ function garantirSchema() {
         } catch (e) {
             if (e?.errno !== 1060) throw e;
         }
+        // Carrossel: a 1ª mídia fica na própria publicação; as demais (2ª em diante) ficam aqui.
+        await db.query(`CREATE TABLE IF NOT EXISTS acervo_midias (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            post_id BIGINT NOT NULL,
+            ordem INT NOT NULL,
+            tipo VARCHAR(10) NOT NULL,
+            caminho VARCHAR(255) NOT NULL,
+            mime VARCHAR(80) NOT NULL,
+            nome_original VARCHAR(255) NOT NULL,
+            tamanho BIGINT NOT NULL DEFAULT 0,
+            largura INT NULL,
+            altura INT NULL,
+            INDEX idx_acervo_midias (post_id, ordem)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
         await db.query(`CREATE TABLE IF NOT EXISTS acervo_curtidas (
             post_id BIGINT NOT NULL,
             usuario_id INT NOT NULL,
@@ -107,14 +123,15 @@ const marcaDe = (v) => {
 const assinar = (id, exp) => crypto.createHmac("sha256", getJwtSecret()).update(`acervo:${id}:${exp}`).digest("base64url");
 const urlArquivo = (id, exp) => `/api/acervo/arquivos/${id}?e=${exp}&t=${assinar(id, exp)}`;
 
-router.get("/arquivos/:id", rota(async (req, res) => {
-    const id = idParam(req.params.id);
+const urlMidiaExtra = (mid, exp) => `/api/acervo/midias/${mid}?e=${exp}&t=${assinar(`m${mid}`, exp)}`;
+const urlZip = (id, exp) => `/api/acervo/posts/${id}/zip?e=${exp}&t=${assinar(`z${id}`, exp)}`;
+function conferirLink(req, chave) {
     const exp = Number(req.query.e);
     const t = String(req.query.t || "");
-    const esperado = assinar(id, exp);
+    const esperado = assinar(chave, exp);
     if (!Number.isFinite(exp) || exp < Date.now() / 1000 || t.length !== esperado.length || !crypto.timingSafeEqual(Buffer.from(t), Buffer.from(esperado))) falha(403, "Link expirado.");
-    const [[p]] = await db.query("SELECT caminho, mime, nome_original FROM acervo_posts WHERE id = ? AND deletado_em IS NULL", [id]);
-    if (!p) falha(404, "Arquivo não encontrado.");
+}
+function enviarArquivo(req, res, p) {
     const caminho = path.resolve(ACERVO_ROOT, p.caminho);
     if (!caminho.startsWith(ACERVO_ROOT + path.sep) || !fs.existsSync(caminho)) falha(404, "Arquivo não encontrado.");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -123,6 +140,49 @@ router.get("/arquivos/:id", rota(async (req, res) => {
     const baixar = req.query.d === "1";
     res.setHeader("Content-Disposition", `${baixar ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(p.nome_original)}`);
     res.sendFile(caminho); // sendFile atende Range (vídeo pula para qualquer ponto)
+}
+
+router.get("/midias/:mid", rota(async (req, res) => {
+    const mid = idParam(req.params.mid);
+    conferirLink(req, `m${mid}`);
+    const [[p]] = await db.query("SELECT m.caminho, m.mime, m.nome_original FROM acervo_midias m JOIN acervo_posts p ON p.id = m.post_id WHERE m.id = ? AND p.deletado_em IS NULL", [mid]);
+    if (!p) falha(404, "Arquivo não encontrado.");
+    enviarArquivo(req, res, p);
+}));
+
+// Todas as mídias da publicação num .zip.
+router.get("/posts/:id/zip", rota(async (req, res) => {
+    const id = idParam(req.params.id);
+    conferirLink(req, `z${id}`);
+    const [[post]] = await db.query("SELECT id, caminho, nome_original, legenda FROM acervo_posts WHERE id = ? AND deletado_em IS NULL", [id]);
+    if (!post) falha(404, "Publicação não encontrada.");
+    const [extras] = await db.query("SELECT caminho, nome_original FROM acervo_midias WHERE post_id = ? ORDER BY ordem", [id]);
+    const usados = new Set();
+    const unico = (n) => {
+        const base = path.basename(n);
+        let nome = base, i = 2;
+        while (usados.has(nome.toLowerCase())) nome = `${path.basename(base, path.extname(base))} (${i++})${path.extname(base)}`;
+        usados.add(nome.toLowerCase());
+        return nome;
+    };
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(`acervo-${id}.zip`)}`);
+    const zip = archiver("zip", { store: true }); // imagens e vídeos já são comprimidos
+    zip.on("error", () => res.destroy());
+    zip.pipe(res);
+    for (const m of [post, ...extras]) {
+        const caminho = path.resolve(ACERVO_ROOT, m.caminho);
+        if (caminho.startsWith(ACERVO_ROOT + path.sep) && fs.existsSync(caminho)) zip.file(caminho, { name: unico(m.nome_original) });
+    }
+    await zip.finalize();
+}));
+
+router.get("/arquivos/:id", rota(async (req, res) => {
+    const id = idParam(req.params.id);
+    conferirLink(req, id);
+    const [[p]] = await db.query("SELECT caminho, mime, nome_original FROM acervo_posts WHERE id = ? AND deletado_em IS NULL", [id]);
+    if (!p) falha(404, "Arquivo não encontrado.");
+    enviarArquivo(req, res, p);
 }));
 
 // --- daqui para baixo exige login e o módulo Acervo -----------------------------------------
@@ -145,7 +205,7 @@ router.get("/eu", rota(async (req, res) => {
     res.json({ podePublicar: podePublicar(req.user), nome: req.user.nome });
 }));
 
-const linhaParaItem = (r, user, exp) => ({
+const linhaParaItem = (r, user, exp, extras = []) => ({
     id: Number(r.id),
     tipo: r.tipo,
     legenda: r.legenda || "",
@@ -161,6 +221,15 @@ const linhaParaItem = (r, user, exp) => ({
     nomeOriginal: r.nome_original,
     url: urlArquivo(r.id, exp),
     urlDownload: `${urlArquivo(r.id, exp)}&d=1`,
+    // carrossel: a 1ª mídia é a da própria publicação, as outras vêm de acervo_midias
+    midias: [
+        { id: 0, tipo: r.tipo, url: urlArquivo(r.id, exp), urlDownload: `${urlArquivo(r.id, exp)}&d=1`, nomeOriginal: r.nome_original, tamanho: Number(r.tamanho), largura: r.largura, altura: r.altura },
+        ...extras.map((m) => ({
+            id: Number(m.id), tipo: m.tipo, url: urlMidiaExtra(m.id, exp), urlDownload: `${urlMidiaExtra(m.id, exp)}&d=1`,
+            nomeOriginal: m.nome_original, tamanho: Number(m.tamanho), largura: m.largura, altura: m.altura,
+        })),
+    ],
+    urlZip: extras.length ? urlZip(r.id, exp) : null,
     curtidas: Number(r.curtidas || 0),
     curtiu: !!Number(r.curtiu || 0),
     podeEditar: podePublicar(user) || Number(r.autor_id) === Number(user.id),
@@ -235,6 +304,18 @@ router.delete("/pastas/:id", rota(async (req, res) => {
     res.json({ ok: true });
 }));
 
+async function extrasDe(ids) {
+    const mapa = new Map();
+    if (!ids.length) return mapa;
+    const [rows] = await db.query("SELECT * FROM acervo_midias WHERE post_id IN (?) ORDER BY post_id, ordem", [ids]);
+    for (const m of rows) {
+        const k = Number(m.post_id);
+        if (!mapa.has(k)) mapa.set(k, []);
+        mapa.get(k).push(m);
+    }
+    return mapa;
+}
+
 router.get("/posts", rota(async (req, res) => {
     const exp = Math.floor(Date.now() / 1000) + 6 * 3600;
     const [rows] = await db.query(
@@ -251,7 +332,8 @@ router.get("/posts", rota(async (req, res) => {
         } catch (e) { console.error("[acervo] fotos de perfil:", e?.message); }
     }
     res.setHeader("Cache-Control", "no-store");
-    res.json({ itens: rows.map((r) => linhaParaItem(r, req.user, exp)), avatares, expiraEm: exp });
+    const extras = await extrasDe(rows.map((r) => Number(r.id)));
+    res.json({ itens: rows.map((r) => linhaParaItem(r, req.user, exp, extras.get(Number(r.id)))), avatares, expiraEm: exp });
 }));
 
 function assinaturaOk(buf, ext) {
@@ -276,7 +358,7 @@ const upload = multer({
         },
         filename: (_req, f, cb) => cb(null, `${crypto.randomBytes(16).toString("hex")}${path.extname(f.originalname).toLowerCase()}`),
     }),
-    limits: { fileSize: MAX_VIDEO, files: 1 },
+    limits: { fileSize: MAX_VIDEO, files: MAX_MIDIAS },
 });
 const apagarArquivo = (f) => { try { if (f?.path) fs.unlinkSync(f.path); } catch { /* já não existe */ } };
 
@@ -284,32 +366,47 @@ router.post("/posts", (req, res, next) => {
     // quem não publica nem chega a gravar o arquivo no disco
     if (!podePublicar(req.user)) return res.status(403).json({ error: "Só o designer publica no Acervo." });
     next();
-}, upload.single("arquivo"), rota(async (req, res) => {
-    const f = req.file;
+}, upload.array("arquivo", MAX_MIDIAS), rota(async (req, res) => {
+    const arquivos = req.files || [];
     try {
-        if (!f) falha(400, "Escolha uma imagem ou um vídeo.");
-        const ext = path.extname(f.originalname).toLowerCase();
-        const info = TIPOS[ext];
-        if (!info) falha(400, "Formato não aceito. Use JPG, PNG, WEBP, GIF, MP4, MOV ou WEBM.");
-        const fd = fs.openSync(f.path, "r");
-        const cab = Buffer.alloc(16);
-        fs.readSync(fd, cab, 0, 16, 0);
-        fs.closeSync(fd);
-        if (!assinaturaOk(cab, ext)) falha(400, "O arquivo não parece ser do formato informado.");
-        if (info.tipo === "imagem" && f.size > MAX_IMAGEM) falha(400, "A imagem passa de 40 MB.");
+        if (!arquivos.length) falha(400, "Escolha uma imagem ou um vídeo.");
+        const lista = arquivos.map((f) => {
+            const ext = path.extname(f.originalname).toLowerCase();
+            const info = TIPOS[ext];
+            if (!info) falha(400, "Formato não aceito. Use JPG, PNG, WEBP, GIF, MP4, MOV ou WEBM.");
+            const fd = fs.openSync(f.path, "r");
+            const cab = Buffer.alloc(16);
+            fs.readSync(fd, cab, 0, 16, 0);
+            fs.closeSync(fd);
+            if (!assinaturaOk(cab, ext)) falha(400, "O arquivo não parece ser do formato informado.");
+            if (info.tipo === "imagem" && f.size > MAX_IMAGEM) falha(400, "A imagem passa de 40 MB.");
+            return {
+                info, f, ext,
+                rel: path.relative(ACERVO_ROOT, f.path).split(path.sep).join("/"),
+                nome: Buffer.from(f.originalname, "latin1").toString("utf8").slice(0, 200) || `arquivo${ext}`,
+            };
+        });
+        // largura/altura chegam como campos repetidos, na mesma ordem dos arquivos
+        const medida = (campo, i) => numeroOuNulo([].concat(req.body[campo] ?? [])[i]);
         const legenda = String(req.body.legenda || "").trim().slice(0, MAX_LEGENDA);
         const pastaId = req.body.pastaId ? (await pastaDaEmpresa(req, idParam(req.body.pastaId))).id : null;
         const marca = marcaDe(req.body.marca);
-        const rel = path.relative(ACERVO_ROOT, f.path).split(path.sep).join("/");
-        const nome = Buffer.from(f.originalname, "latin1").toString("utf8").slice(0, 200) || `arquivo${ext}`;
+        const [capa, ...resto] = lista;
         const [r] = await db.query(
             "INSERT INTO acervo_posts (empresa_id, autor_id, legenda, tipo, caminho, mime, nome_original, tamanho, largura, altura, pasta_id, marca) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            [req.user.empresa_id ?? null, req.user.id, legenda || null, info.tipo, rel, info.mime, nome, f.size, numeroOuNulo(req.body.largura), numeroOuNulo(req.body.altura), pastaId, marca],
+            [req.user.empresa_id ?? null, req.user.id, legenda || null, capa.info.tipo, capa.rel, capa.info.mime, capa.nome, capa.f.size, medida("largura", 0), medida("altura", 0), pastaId, marca],
         );
+        for (const [n, m] of resto.entries()) {
+            await db.query(
+                "INSERT INTO acervo_midias (post_id, ordem, tipo, caminho, mime, nome_original, tamanho, largura, altura) VALUES (?,?,?,?,?,?,?,?,?)",
+                [r.insertId, n + 1, m.info.tipo, m.rel, m.info.mime, m.nome, m.f.size, medida("largura", n + 1), medida("altura", n + 1)],
+            );
+        }
         const [[linha]] = await db.query(`${SELECT} WHERE p.id = ?`, [req.user.id, r.insertId]);
-        res.status(201).json(linhaParaItem(linha, req.user, Math.floor(Date.now() / 1000) + 6 * 3600));
+        const extras = await extrasDe([Number(r.insertId)]);
+        res.status(201).json(linhaParaItem(linha, req.user, Math.floor(Date.now() / 1000) + 6 * 3600, extras.get(Number(r.insertId))));
     } catch (e) {
-        apagarArquivo(f);
+        arquivos.forEach(apagarArquivo);
         throw e;
     }
 }));
@@ -335,7 +432,8 @@ router.patch("/posts/:id", rota(async (req, res) => {
     if (!sets.length) falha(400, "Nada para alterar.");
     await db.query(`UPDATE acervo_posts SET ${sets.join(", ")} WHERE id = ?`, [...vals, p.id]);
     const [[linha]] = await db.query(`${SELECT} WHERE p.id = ?`, [req.user.id, p.id]);
-    res.json(linhaParaItem(linha, req.user, Math.floor(Date.now() / 1000) + 6 * 3600));
+    const extras = await extrasDe([Number(p.id)]);
+    res.json(linhaParaItem(linha, req.user, Math.floor(Date.now() / 1000) + 6 * 3600, extras.get(Number(p.id))));
 }));
 
 router.delete("/posts/:id", rota(async (req, res) => {
@@ -343,6 +441,12 @@ router.delete("/posts/:id", rota(async (req, res) => {
     await db.query("UPDATE acervo_posts SET deletado_em = NOW() WHERE id = ?", [p.id]);
     const caminho = path.resolve(ACERVO_ROOT, p.caminho);
     if (caminho.startsWith(ACERVO_ROOT + path.sep)) apagarArquivo({ path: caminho }); // libera o disco
+    const [extras] = await db.query("SELECT caminho FROM acervo_midias WHERE post_id = ?", [p.id]);
+    for (const m of extras) {
+        const c = path.resolve(ACERVO_ROOT, m.caminho);
+        if (c.startsWith(ACERVO_ROOT + path.sep)) apagarArquivo({ path: c });
+    }
+    await db.query("DELETE FROM acervo_midias WHERE post_id = ?", [p.id]);
     res.json({ ok: true });
 }));
 
