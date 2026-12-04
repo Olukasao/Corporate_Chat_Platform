@@ -415,6 +415,16 @@ router.post("/posts", (req, res, next) => {
         }
         const [[linha]] = await db.query(`${SELECT} WHERE p.id = ?`, [req.user.id, r.insertId]);
         const extras = await extrasDe([Number(r.insertId)]);
+        // aviso em tempo real para todo mundo da empresa (menos quem publicou); falha aqui nunca derruba a publicação
+        try {
+            const io = req.app.get("io");
+            if (io && req.user.empresa_id != null) {
+                io.to(`empresa_${req.user.empresa_id}`).emit("acervo_novo", {
+                    id: Number(r.insertId), autorId: req.user.id, autor: req.user.nome ?? "Designer",
+                    legenda: legenda.slice(0, 120), total: lista.length, tipo: capa.info.tipo,
+                });
+            }
+        } catch (e) { console.error("[ACERVO] aviso:", e.message); }
         res.status(201).json(linhaParaItem(linha, req.user, Math.floor(Date.now() / 1000) + 6 * 3600, extras.get(Number(r.insertId))));
     } catch (e) {
         arquivos.forEach(apagarArquivo);
