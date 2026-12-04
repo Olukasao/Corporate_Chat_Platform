@@ -304,6 +304,17 @@ router.delete("/pastas/:id", rota(async (req, res) => {
     res.json({ ok: true });
 }));
 
+// Aviso na barra lateral: quantas publicações de OUTRAS pessoas surgiram depois da última que a pessoa viu.
+router.get("/novos", rota(async (req, res) => {
+    const desde = Math.max(0, Math.floor(Number(req.query.desde)) || 0);
+    const [[r]] = await db.query(
+        "SELECT COALESCE(MAX(id), 0) AS ultimo, COALESCE(SUM(id > ? AND autor_id <> ? AND deletado_em IS NULL), 0) AS novos FROM acervo_posts WHERE empresa_id <=> ?",
+        [desde, req.user.id, req.user.empresa_id ?? null],
+    );
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ultimoId: Number(r.ultimo), novos: Number(r.novos) });
+}));
+
 async function extrasDe(ids) {
     const mapa = new Map();
     if (!ids.length) return mapa;

@@ -199,3 +199,16 @@ test("carrossel: várias mídias numa publicação, cada uma com link e zip com 
   assert.equal((await chamar("lucas", "DELETE", `/posts/${p.id}`)).status, 200);
   assert.equal((await fetch(base + p.midias[1].url)).status, 404);
 });
+
+test("novos: conta só publicações de outras pessoas depois do último visto", opts, async () => {
+  const antes = (await chamar("maria", "GET", "/novos?desde=0")).body;
+  const p = (await enviar("lucas", "n.png", PNG)).body;
+  const dep = (await chamar("maria", "GET", `/novos?desde=${antes.ultimoId}`)).body;
+  assert.equal(dep.novos, 1);
+  assert.equal(dep.ultimoId, p.id);
+  assert.equal((await chamar("lucas", "GET", `/novos?desde=${antes.ultimoId}`)).body.novos, 0); // as próprias não contam
+  assert.equal((await chamar("maria", "GET", `/novos?desde=${p.id}`)).body.novos, 0);
+  await chamar("lucas", "DELETE", `/posts/${p.id}`);
+  assert.equal((await chamar("maria", "GET", `/novos?desde=${antes.ultimoId}`)).body.novos, 0);
+  assert.equal((await chamar(null, "GET", "/novos")).status, 401);
+});
