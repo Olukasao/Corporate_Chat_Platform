@@ -13,6 +13,7 @@ export const MODULOS = [
     { id: "chamados", rotulo: "Chamados", grupo: "Operação" },
     // "desde": módulo criado depois que alguns setores já tinham funções salvas; entra neles até o admin salvar de novo
     { id: "retiradas", rotulo: "Retiradas e Cancelamentos", grupo: "Operação", desde: "2026-12-02" },
+    { id: "compras", rotulo: "Compras (solicitação de materiais)", grupo: "Operação", desde: "2026-12-07" },
     { id: "rede", rotulo: "Rede (OLT)", grupo: "Operação" },
     { id: "tools", rotulo: "Ferramentas", grupo: "Operação" },
     { id: "terminal", rotulo: "Terminal", grupo: "Operação" },

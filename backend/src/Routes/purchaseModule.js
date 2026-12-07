@@ -6,6 +6,8 @@ import { fileURLToPath } from "url";
 import multer from "multer";
 import db from "../db/db.js";
 import authMiddleware from "../middlewares/middleware.js";
+import { conversar, criarLimitador, validarImagens, mascararSensivel } from "../services/assistenteIa.js";
+import { garantirBot, entregar as entregarNoChat } from "../services/briefingService.js";
 
 const router = Router();
 
@@ -1207,6 +1209,22 @@ const fetchUsersWithAnyPurchasePermission = async (empresaId, permissions = []) 
     return result;
 };
 
+/** Além do aviso dentro da aba, o solicitante recebe a novidade do pedido no Chat Interno (mensagem do Assistente). */
+const avisarSolicitanteNoChat = async (req, { requestId, recipients, title, message }) => {
+    try {
+        if (!requestId) return;
+        const [rows] = await db.query("SELECT requester_id, code FROM purchase_requests WHERE id = ? AND empresa_id = ? LIMIT 1", [requestId, req.user.empresa_id]);
+        const solicitante = Number(rows[0]?.requester_id || 0);
+        // quem fez a ação não precisa ser avisado do que ele mesmo fez
+        if (!solicitante || !recipients.includes(solicitante) || solicitante === Number(req.user.id)) return;
+        const botId = await garantirBot(req.user.empresa_id);
+        const texto = ["🛒 " + String(title || "Atualização da solicitação"), message, "Veja em Compras, na barra lateral."].filter(Boolean).join("\n");
+        await entregarNoChat({ io: req.app?.get?.("io"), botId, para: solicitante, texto });
+    } catch (err) {
+        console.error("[compras] aviso no chat falhou:", err?.message);
+    }
+};
+
 const createPurchaseNotifications = async (req, {
     requestId,
     recipients = [],
@@ -1237,6 +1255,8 @@ const createPurchaseNotifications = async (req, {
         )
         VALUES ?
     `, [values]);
+
+    void avisarSolicitanteNoChat(req, { requestId, recipients: uniqueRecipients, title, message });
 
     const io = req.app?.get?.("io");
     if (io) {
@@ -2673,6 +2693,56 @@ router.get("/purchase-permissions/me", authMiddleware, async (req, res) => {
     } catch (err) {
         console.error("Erro ao buscar permissões de compras do usuário:", err);
         res.status(500).json({ error: "Erro ao buscar permissões." });
+    }
+});
+
+const limiteRascunhoIa = criarLimitador({ max: 30, janelaMs: 60 * 60 * 1000 });
+const SISTEMA_RASCUNHO = [
+    "Você ajuda funcionários de um provedor de internet (AcessaNet) a preencher pedidos de compra de materiais.",
+    "A pessoa descreve o que precisa (texto e/ou foto). Responda SOMENTE com um JSON válido, sem texto fora dele e sem markdown, neste formato:",
+    '{"itens":[{"descricao":"nome claro do item","categoria":"categoria curta","quantidade":1,"unidade":"unidade|caixa|pacote|metro|rolo|quilograma|litro|outro","marca":"","modelo":"","motivo":""}],"urgente":false,"justificativa":""}',
+    "Regras: nunca invente marca, modelo ou quantidade que não apareça; se não souber, use \"\" e quantidade 1. Máximo de 10 itens. Em foto, identifique o que aparece (ex.: conector, cabo, ferramenta) e leia etiquetas visíveis.",
+    '"urgente" só é true se a pessoa disser que é urgente. "justificativa" é uma frase curta só se a pessoa explicar o motivo.',
+].join(" ");
+
+router.post("/purchase-requests/ai-draft", authMiddleware, requirePurchasePermission("purchase_request.create"), async (req, res) => {
+    const permitido = limiteRascunhoIa(`${req.user.empresa_id}:${req.user.id}`);
+    if (!permitido.ok) {
+        res.set("Retry-After", String(permitido.tentarEmSeg));
+        return res.status(429).json({ error: `Muitos pedidos à IA seguidos. Tente de novo em ${Math.ceil(permitido.tentarEmSeg / 60)} min.` });
+    }
+    try {
+        const texto = mascararSensivel(limitText(req.body?.text, 1500));
+        const imagens = req.body?.image ? validarImagens([req.body.image]) : [];
+        if (!texto && !imagens.length) return res.status(400).json({ error: "Descreva o que precisa ou envie uma foto." });
+        const r = await conversar(
+            [{ role: "user", content: texto || "Identifique o que aparece na foto e monte o pedido de compra." }],
+            { sistema: SISTEMA_RASCUNHO, imagens, maxTokens: 900, tempoLimiteMs: 45000 },
+        );
+        const bruto = String(r.resposta || "").replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+        const inicio = bruto.indexOf("{");
+        const fim = bruto.lastIndexOf("}");
+        let dados = null;
+        try { dados = JSON.parse(bruto.slice(inicio, fim + 1)); } catch { dados = null; }
+        const itens = (Array.isArray(dados?.itens) ? dados.itens : []).slice(0, 10).map((i) => {
+            const unidade = PURCHASE_UNITS.includes(String(i?.unidade || "").toLowerCase()) ? String(i.unidade).toLowerCase() : "unidade";
+            const quantidade = Math.min(100000, Math.max(1, Math.round(Number(i?.quantidade) || 1)));
+            return {
+                description: limitText(i?.descricao, 255),
+                category_name: limitText(i?.categoria, 120),
+                requested_quantity: quantidade,
+                unit: unidade,
+                brand: limitText(i?.marca, 120),
+                model: limitText(i?.modelo, 120),
+                purchase_reason: limitText(i?.motivo, 255),
+            };
+        }).filter((i) => i.description);
+        if (!itens.length) return res.status(422).json({ error: "A IA não conseguiu montar o pedido. Tente descrever com mais detalhes." });
+        res.json({ items: itens, urgent: Boolean(dados?.urgente), justification: limitText(dados?.justificativa, 500) });
+    } catch (err) {
+        if (err.status && err.status !== 400) console.error("[compras] IA falhou:", err.message, err.detalhe || "");
+        const status = err.status || 400;
+        res.status(status).json({ error: [400, 502, 503].includes(status) ? err.message : "Não foi possível usar a IA agora." });
     }
 });
 
