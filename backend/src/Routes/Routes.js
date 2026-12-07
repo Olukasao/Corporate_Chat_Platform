@@ -1712,6 +1712,16 @@ const QUICK_ACCESS_ITEMS = [
         enabled: () => CONTROLE_OPERACIONAL_ENABLED,
     },
     {
+        id: "solicitacoes-compras",
+        label: "Compras",
+        subtitle: "Peça materiais e acompanhe a aprovação",
+        icon: "CP",
+        type: "internal",
+        target: "/solicitacoes",
+        sort_order: 49,
+        requires_purchase_permission: "purchase_module.access",
+    },
+    {
         id: "solicitacoes-internas",
         label: "Chamados",
         icon: "CH",

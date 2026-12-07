@@ -1550,6 +1550,10 @@ const getRowItemImage = (row = {}) => {
 };
 
 const formatPurchaseRequest = (row, { includeFinancial = false } = {}) => ({
+    last_decision: row.last_decision || null,
+    last_decision_note: row.last_decision_note || "",
+    last_decision_by: row.last_decision_by || null,
+    last_decision_at: row.last_decision_at || null,
     id: row.id,
     code: row.code || null,
     status: row.status,
@@ -1601,6 +1605,10 @@ const formatPurchaseRequest = (row, { includeFinancial = false } = {}) => ({
 });
 
 const formatRequesterPurchaseRequest = (row) => ({
+    last_decision: row.last_decision || null,
+    last_decision_note: row.last_decision_note || "",
+    last_decision_by: row.last_decision_by || null,
+    last_decision_at: row.last_decision_at || null,
     id: row.id,
     code: row.code || null,
     status: row.status,
@@ -2062,6 +2070,13 @@ const formatRequesterDetail = (detail = {}) => ({
         updated_at: item.updated_at,
     })),
     attachments: detail.attachments || [],
+    approvals: (detail.approvals || []).map((a) => ({
+        id: a.id,
+        decision: a.decision,
+        justification: a.justification,
+        approver: a.approver,
+        decided_at: a.decided_at,
+    })),
     comments: (detail.comments || []).map((comment) => ({
         id: comment.id,
         parent_id: comment.parent_id,
@@ -2194,6 +2209,14 @@ const fetchRequestDetail = async (requestId, user, access) => {
         LIMIT 100
     `, [requestId]);
 
+    const [approvals] = await db.query(`
+        SELECT pap.id, pap.decision, pap.justification, pap.approved_value, pap.decided_at, pap.approver_id, u.nome AS approver_nome
+        FROM purchase_approvals pap
+        LEFT JOIN usuarios u ON u.id = pap.approver_id
+        WHERE pap.request_id = ?
+        ORDER BY pap.id DESC
+    `, [requestId]);
+
     const quotesByItem = new Map();
     quotes.forEach((quote) => {
         const list = quotesByItem.get(quote.request_item_id) || [];
@@ -2277,6 +2300,14 @@ const fetchRequestDetail = async (requestId, user, access) => {
 
     return {
         request,
+        approvals: approvals.map((a) => ({
+            id: a.id,
+            decision: a.decision,
+            justification: a.justification || "",
+            approved_value: includeFinancial ? Number(a.approved_value || 0) : null,
+            approver: a.approver_id ? { id: a.approver_id, nome: a.approver_nome || null } : null,
+            decided_at: a.decided_at,
+        })),
         items: items.map((item) => ({
             id: item.id,
             category_id: item.category_id,
@@ -3691,7 +3722,11 @@ router.get("/purchase-requests/my", authMiddleware, requireRequesterPurchaseAcce
                 ${buildPurchaseItemImageSelect("pr")},
                 COUNT(DISTINCT pi.id) AS items_count,
                 COUNT(DISTINCT pa.id) AS attachments_count,
-                COUNT(DISTINCT pc.id) AS comments_count
+                COUNT(DISTINCT pc.id) AS comments_count,
+                (SELECT pap.decision FROM purchase_approvals pap WHERE pap.request_id = pr.id ORDER BY pap.id DESC LIMIT 1) AS last_decision,
+                (SELECT pap.justification FROM purchase_approvals pap WHERE pap.request_id = pr.id ORDER BY pap.id DESC LIMIT 1) AS last_decision_note,
+                (SELECT pau.nome FROM purchase_approvals pap JOIN usuarios pau ON pau.id = pap.approver_id WHERE pap.request_id = pr.id ORDER BY pap.id DESC LIMIT 1) AS last_decision_by,
+                (SELECT pap.decided_at FROM purchase_approvals pap WHERE pap.request_id = pr.id ORDER BY pap.id DESC LIMIT 1) AS last_decision_at
             FROM purchase_requests pr
             LEFT JOIN setores department ON department.id = pr.department_id
             LEFT JOIN purchase_request_items pi ON pi.request_id = pr.id AND pi.deleted_at IS NULL
@@ -3788,7 +3823,11 @@ router.get("/purchase-requests", authMiddleware, requirePurchasePanelAccess, asy
                 ${buildPurchaseItemImageSelect("pr")},
                 COUNT(DISTINCT pi.id) AS items_count,
                 COUNT(DISTINCT pa.id) AS attachments_count,
-                COUNT(DISTINCT pc.id) AS comments_count
+                COUNT(DISTINCT pc.id) AS comments_count,
+                (SELECT pap.decision FROM purchase_approvals pap WHERE pap.request_id = pr.id ORDER BY pap.id DESC LIMIT 1) AS last_decision,
+                (SELECT pap.justification FROM purchase_approvals pap WHERE pap.request_id = pr.id ORDER BY pap.id DESC LIMIT 1) AS last_decision_note,
+                (SELECT pau.nome FROM purchase_approvals pap JOIN usuarios pau ON pau.id = pap.approver_id WHERE pap.request_id = pr.id ORDER BY pap.id DESC LIMIT 1) AS last_decision_by,
+                (SELECT pap.decided_at FROM purchase_approvals pap WHERE pap.request_id = pr.id ORDER BY pap.id DESC LIMIT 1) AS last_decision_at
             FROM purchase_requests pr
             JOIN usuarios requester ON requester.id = pr.requester_id
             LEFT JOIN setores department ON department.id = pr.department_id
@@ -5130,6 +5169,9 @@ router.post("/purchase-requests/:id/approvals", authMiddleware, requirePurchaseP
         if (decision === "rejeitado" && !justification) return res.status(400).json({ error: "Informe a justificativa da rejeição." });
         const current = await fetchPurchaseRequestRow(requestId, req.user.empresa_id);
         if (!current) return res.status(404).json({ error: "Solicitação não encontrada." });
+        if (["rascunho", "cancelada", "concluida"].includes(current.status)) {
+            return res.status(409).json({ error: "Esta solicitação não está aguardando decisão." });
+        }
 
         await connection.beginTransaction();
         await connection.query(`
@@ -5169,8 +5211,14 @@ router.post("/purchase-requests/:id/approvals", authMiddleware, requirePurchaseP
             requestId,
             recipients: [current.requester_id, current.assigned_user_id].filter(Boolean),
             type: `purchase_approval.${decision}`,
-            title: `Compra ${decision}`,
-            message: justification || `Decisão registrada por ${req.user.nome}.`,
+            title: decision === "aprovado"
+                ? `Solicitação ${current.code || ""} aprovada ✅`.replace("  ", " ")
+                : decision === "rejeitado"
+                    ? `Solicitação ${current.code || ""} reprovada ❌`.replace("  ", " ")
+                    : `Solicitação ${current.code || ""} precisa de ajustes ✏️`.replace("  ", " "),
+            message: justification
+                ? `${req.user.nome}: ${justification}`
+                : `Decisão registrada por ${req.user.nome}.`,
         });
         const detail = await fetchRequestDetail(requestId, req.user, req.purchaseAccess);
         res.status(201).json(detail);
