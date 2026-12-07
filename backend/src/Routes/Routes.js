@@ -52,6 +52,7 @@ import { indiceTelefones } from "../services/indiceTelefonesService.js";
 import { configDoRelatorio, enviarRelatorio } from "../services/relatorioSemanalService.js";
 import { gravarConfig as gravarConfigIa, lerConfig as lerConfigIa } from "../services/iaAdminService.js";
 import { destinatarios as destinatariosDoBriefing } from "../services/briefingService.js";
+import { AUDIO_AGENT_EMAIL, AUDIO_BOT_EMAIL, definirContaDoAgente, garantirBotAudio } from "../services/audioAgentService.js";
 import { userHasNetworkDiagnosticPermission } from "../services/networkDiagnosticPermissionsService.js";
 import {
     AUDIT_LEVELS,
@@ -8555,6 +8556,23 @@ route.post("/usuarios/:empresa_id", authMiddleware, async (req, res) => {
     }
 });
 
+
+// AcessaNet Microsip Audio Agent: define/troca a senha da conta de serviço única que todos os PCs usam pra
+// logar e entrar na sala que recebe os áudios. Só admin, e só sob pedido explícito (nunca automático).
+route.post("/admin/audio-agent/senha", authMiddleware, requireAdmin, async (req, res) => {
+    try {
+        const senha = typeof req.body?.senha === "string" ? req.body.senha : "";
+        if (senha.length < 12) {
+            return res.status(400).json({ error: "A senha da conta de serviço precisa ter pelo menos 12 caracteres." });
+        }
+        await definirContaDoAgente(req.user.empresa_id, senha);
+        await garantirBotAudio(req.user.empresa_id);
+        res.json({ ok: true, agente_email: AUDIO_AGENT_EMAIL, bot_email: AUDIO_BOT_EMAIL });
+    } catch (err) {
+        console.error("Erro ao definir conta do Audio Agent:", err);
+        res.status(500).json({ error: "Não foi possível salvar a senha da conta de serviço." });
+    }
+});
 
 // REGISTER: só administrador autenticado cria usuário (a tela do Admin usa POST /admin/usuarios; esta rota
 // ficou por compatibilidade). A empresa é sempre a do administrador; o empresa_id do corpo é ignorado.

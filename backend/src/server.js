@@ -29,6 +29,7 @@ import { getJwtSecret } from './config/authSecrets.js';
 import { lerCookieAgenda, validarSessaoAgenda } from './services/agendaSessionService.js';
 import { iniciarAgendaTecnicosResumo } from './services/agendaTecnicosResumoService.js';
 import { iniciarBriefing } from './services/briefingService.js';
+import { botIdDaEmpresa, ehContaDoAgente } from './services/audioAgentService.js';
 import { iniciarLembretes } from './services/lembretesAlarme.js';
 import { iniciarMonitorOlt, oltCloudConfigurada } from './services/oltCloudService.js';
 import { iniciarAquecimentoAnalises } from './services/oltInsightsService.js';
@@ -1739,6 +1740,18 @@ io.on('connection', (socket) => {
         } catch { /* sem permissão ou sessão inválida: não entra */ }
     });
 
+    // AcessaNet Microsip Audio Agent: o app separado que roda nos PCs (sem o Workspace aberto) entra aqui pra
+    // receber os áudios mandados pro bot "Áudio AcessaNet". Só a conta de serviço dedicada pode entrar.
+    socket.on('audio_agent_join', async () => {
+        try {
+            const usuario = await autenticarSocketUsuario(socket);
+            if (await ehContaDoAgente(usuario)) {
+                socket.join('audio_agents');
+                console.log(`[audio-agent] PC conectado (socket ${socket.id})`);
+            }
+        } catch { /* sem permissão ou sessão inválida: não entra */ }
+    });
+
     socket.on('leave_direct_chat', (data) => {
         const { conversa_id } = data || {};
         if (!conversa_id) return;
@@ -1867,6 +1880,22 @@ io.on('connection', (socket) => {
             }
 
             console.log(`[SOCKET] Mensagem direta de ${remetente_id} para ${usuario_id}`);
+
+            // Áudio mandado pro bot "Áudio AcessaNet": toca em todos os PCs com o Audio Agent conectado.
+            if (tipo_mensagem === 'audio' && ident.empresaId) {
+                botIdDaEmpresa(ident.empresaId).then((audioBotId) => {
+                    if (usuario_id === audioBotId) {
+                        io.to('audio_agents').emit('audio_agent_tocar', {
+                            url: mensagem,
+                            nome: anexo_nome,
+                            mime: anexo_mime,
+                            remetente_nome,
+                            mensagem_id: mensagemId,
+                        });
+                        console.log(`[audio-agent] áudio de ${remetente_nome} (${remetente_id}) enviado aos PCs`);
+                    }
+                }).catch((e) => console.error('[audio-agent] falha ao checar bot:', e?.message));
+            }
         } catch (err) {
             console.error('Erro ao enviar mensagem direta:', err);
         }
