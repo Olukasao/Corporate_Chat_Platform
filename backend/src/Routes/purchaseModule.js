@@ -944,6 +944,12 @@ const fetchPurchaseProfiles = async (empresaId) => {
     }));
 };
 
+/** Quem recebeu qualquer permissão do módulo também entra na página e enxerga os próprios pedidos (evita "dei acesso e não abriu"). */
+const withImpliedPurchasePermissions = (permissions = {}) => {
+    if (!Object.values(permissions).some(Boolean)) return permissions;
+    return { ...permissions, "purchase_module.access": true, "purchase_request.view_own": true };
+};
+
 const resolvePurchasePermissions = async (user = {}) => {
     await seedPurchaseDefaults(user.empresa_id);
 
@@ -1010,7 +1016,7 @@ const resolvePurchasePermissions = async (user = {}) => {
     }
 
     return {
-        permissions: resolved,
+        permissions: withImpliedPurchasePermissions(resolved),
         blocked: false,
         grants: rows,
         is_admin: false,
