@@ -14,6 +14,7 @@ import jwt from 'jsonwebtoken';
 import db from './db/db.js';
 import { iniciarAvaliacoesNovas, SALA_AVALIACOES } from './services/avaliacoesSiteService.js';
 import { iniciarTrocasWifi, SALA_WIFI_TROCAS } from './services/wifiTrocasService.js';
+import { iniciarChamadosSiteAviso, SALA_CHAMADOS_SITE } from './services/chamadosSiteAvisoService.js';
 import { iniciarWifiMarketing, SALA_WIFI_MARKETING } from './services/wifiMarketingService.js';
 import { usuarioTemModulo, logarPessoasLiberadas } from './services/funcoesService.js';
 import { servicoSituacao } from './services/situacaoService.js';
@@ -415,6 +416,8 @@ iniciarContratacoesPendentes(io);
 iniciarAvaliacoesNovas(io);
 // Trocas de senha do Wi-Fi pela Central (evento wifi:troca) para quem tem a área Chamados.
 iniciarTrocasWifi(io);
+// Chamados novos abertos pelo site (evento chamado:site) para quem tem a área Chamados.
+iniciarChamadosSiteAviso(io);
 iniciarWifiMarketing(io);
 
 // Mapa de usuários conectados e suas abas/dispositivos ativos
@@ -1016,7 +1019,7 @@ const entrarSalasDoUsuario = async (socket, { usuarioId, empresaId, motivo = 'sy
     socket.join(SALA_CONTRATACOES);
     try {
         const [pessoa] = await db.query('SELECT id, perfil, setor_id, empresa_id FROM usuarios WHERE id = ? AND deletado_em IS NULL', [usuarioKey]);
-        if (pessoa[0] && await usuarioTemModulo(pessoa[0], 'chamados')) { socket.join(SALA_AVALIACOES); socket.join(SALA_WIFI_TROCAS); }
+        if (pessoa[0] && await usuarioTemModulo(pessoa[0], 'chamados')) { socket.join(SALA_AVALIACOES); socket.join(SALA_WIFI_TROCAS); socket.join(SALA_CHAMADOS_SITE); }
         // dados de marketing obtidos pelo Wi-Fi público: só quem tem a área Marketing
         if (pessoa[0] && await usuarioTemModulo(pessoa[0], 'marketing')) socket.join(SALA_WIFI_MARKETING);
     } catch (e) { console.error('Avaliações: não foi possível entrar na sala:', e?.message); }
