@@ -461,6 +461,30 @@ const normalizarVolumeEfeitoSonoro = (volume) => {
     return Math.max(0, Math.min(SOUND_EFFECT_MAX_VOLUME, normalizado));
 };
 
+// Microsip Audio Agent: programa à parte no Windows que toca os efeitos sonoros mesmo com o Workspace fechado.
+// Fica fora da presença do chat (não deixa ninguém "online" nem marca mensagens como entregues).
+const audioAgentsPorUsuario = new Map(); // usuarioId -> Set(socketId)
+const registrarAudioAgent = (socket, usuarioId) => {
+    const id = String(usuarioId);
+    if (!audioAgentsPorUsuario.has(id)) audioAgentsPorUsuario.set(id, new Set());
+    audioAgentsPorUsuario.get(id).add(socket.id);
+    socket.data.audioAgentUsuarioId = id;
+};
+const removerAudioAgent = (socket) => {
+    const id = socket.data?.audioAgentUsuarioId;
+    if (!id) return;
+    const conjunto = audioAgentsPorUsuario.get(id);
+    conjunto?.delete(socket.id);
+    if (conjunto && !conjunto.size) audioAgentsPorUsuario.delete(id);
+};
+const obterSocketsDoAudioAgent = (usuarioId) => Array.from(audioAgentsPorUsuario.get(String(usuarioId)) || [])
+    .filter((socketId) => io.sockets.sockets.has(socketId));
+/** Para onde mandar um efeito sonoro: o agente, se estiver ligado (toca com o Workspace aberto ou fechado, sem tocar duas vezes); senão, o Workspace. */
+const obterSocketsDoSom = (usuarioId) => {
+    const agentes = obterSocketsDoAudioAgent(usuarioId);
+    return agentes.length ? agentes : obterSocketsDoUsuario(usuarioId);
+};
+
 const obterSocketsDoUsuario = (usuarioId) => {
     const presenca = obterPresencaUsuario(usuarioId);
 
@@ -1086,6 +1110,36 @@ io.on('connection', (socket) => {
     // ========================================
 
     // Usuário conecta ao chat
+    socket.on('audio_agent_connect', async () => {
+        try {
+            const usuario = await autenticarSocketUsuario(socket);
+            const jaTinha = obterSocketsDoAudioAgent(usuario.id).length > 0;
+            registrarAudioAgent(socket, usuario.id);
+            socket.data.audioAgentEmpresaId = usuario.empresa_id;
+            socket.emit('audio_agent_ready', { ok: true });
+            if (!jaTinha) io.to(`empresa_${usuario.empresa_id}`).emit('audio_agent_changed', { usuario_id: Number(usuario.id), ligado: true });
+            console.log(`[AUDIO-AGENT] ${usuario.nome} conectado (${obterSocketsDoAudioAgent(usuario.id).length})`);
+        } catch (err) {
+            socket.emit('audio_agent_ready', { ok: false, error: 'Sessão inválida' });
+        }
+    });
+
+    // Tela de efeitos sonoros: quem da empresa tem o agente ligado (pode receber som mesmo com o Workspace fechado).
+    socket.on('audio_agent:lista', async (_data, callback) => {
+        try {
+            const usuario = await autenticarSocketUsuario(socket);
+            const empresa = String(usuario.empresa_id);
+            const ids = [];
+            for (const [usuarioId, conjunto] of audioAgentsPorUsuario) {
+                const vivos = Array.from(conjunto).map((id) => io.sockets.sockets.get(id)).filter(Boolean);
+                if (vivos.some((sk) => String(sk.data?.audioAgentEmpresaId) === empresa)) ids.push(Number(usuarioId));
+            }
+            if (typeof callback === 'function') callback({ ok: true, usuarios: ids });
+        } catch {
+            if (typeof callback === 'function') callback({ ok: false, usuarios: [] });
+        }
+    });
+
     socket.on('user_connect', async (data) => {
         try {
             const { usuario_id, empresa_id } = data || {};
@@ -1410,7 +1464,7 @@ io.on('connection', (socket) => {
                     const alvoVario = await buscarUsuarioAlvoEfeitoSonoro(admin, id);
                     if (!alvoVario) { falhas.push({ id, motivo: 'destino não permitido' }); continue; }
 
-                    const sockets = obterSocketsDoUsuario(id);
+                    const sockets = obterSocketsDoSom(id);
                     if (!sockets.length) {
                         falhas.push({ id, nome: alvoVario.nome, motivo: 'offline' });
                         await registrarLogEfeitoSonoro({ admin, alvo: alvoVario, soundKey, sound, volume, sucesso: false, erro: 'Funcionário offline' });
@@ -1489,7 +1543,7 @@ io.on('connection', (socket) => {
                 return;
             }
 
-            const socketIdsAlvo = obterSocketsDoUsuario(targetUserId);
+            const socketIdsAlvo = obterSocketsDoSom(targetUserId);
 
             if (!socketIdsAlvo.length) {
                 await registrarLogEfeitoSonoro({
@@ -1655,7 +1709,7 @@ io.on('connection', (socket) => {
                 return;
             }
 
-            const socketIdsAlvo = obterSocketsDoUsuario(targetUserId);
+            const socketIdsAlvo = obterSocketsDoSom(targetUserId);
             if (!socketIdsAlvo.length) {
                 responder({ ok: false, error: 'Funcionário não está conectado ao Chat Interno.' });
                 return;
@@ -1678,6 +1732,11 @@ io.on('connection', (socket) => {
 
     // Usuário desconecta
     socket.on('disconnect', async () => {
+        const agenteDe = socket.data?.audioAgentUsuarioId;
+        removerAudioAgent(socket);
+        if (agenteDe && !obterSocketsDoAudioAgent(agenteDe).length) {
+            io.to(`empresa_${socket.data.audioAgentEmpresaId}`).emit('audio_agent_changed', { usuario_id: Number(agenteDe), ligado: false });
+        }
         const presenca = removerUsuarioConectado(socket);
         const saiu = removerWorkspace(socket.id);
         agendarPresencaEscritorio(); // quem saiu do chat deixa de contar como online no mapa
