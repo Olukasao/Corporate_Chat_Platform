@@ -42,6 +42,8 @@ module.exports = {
         NODE_ENV: 'production',
         HOST: '192.168.1.133',
         PORT: '8600',
+        // Workscape Pulse (aba Calendário da Agenda): ligado em 10/12/2026 a pedido do dono. Para desligar: 'false' + pm2 restart chat-interno --update-env.
+        WORKSCAPE_PULSE_CALENDAR_ENABLED: process.env.WORKSCAPE_PULSE_CALENDAR_ENABLED || 'true',
         JWT_SECRET: process.env.JWT_SECRET || '',
         JWT_EXPIRES_IN: '7d',
         DB_HOST: 'localhost',
