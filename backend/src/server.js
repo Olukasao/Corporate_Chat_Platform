@@ -31,6 +31,7 @@ import { lerCookieAgenda, validarSessaoAgenda } from './services/agendaSessionSe
 import { iniciarAgendaTecnicosResumo } from './services/agendaTecnicosResumoService.js';
 import { iniciarBriefing } from './services/briefingService.js';
 import { iniciarLembretes } from './services/lembretesAlarme.js';
+import { iniciarLembretesCalendario, registrarSocketCalendario } from './Routes/calendarioRoutes.js';
 import { iniciarMonitorOlt, oltCloudConfigurada } from './services/oltCloudService.js';
 import { iniciarAquecimentoAnalises } from './services/oltInsightsService.js';
 import { iniciarMonitorNaoAutorizadas } from './services/oltNaoAutorizadasService.js';
@@ -366,6 +367,8 @@ const autorizador = criarAutorizadorSocket(db);
 
 // Situação da agenda de técnicos para o card da home (evento agenda-tecnicos:resumo).
 iniciarAgendaTecnicosResumo(io);
+// Workscape Pulse: só liga com WORKSCAPE_PULSE_CALENDAR_ENABLED=true (na produção fica desligado).
+iniciarLembretesCalendario(io);
 // Ambiente de TESTES (AMBIENTE_TESTE=1): não gasta IA nem dispara alarmes; o resto é só leitura.
 const AMBIENTE_TESTE = String(process.env.AMBIENTE_TESTE || '') === '1';
 if (AMBIENTE_TESTE) {
@@ -1104,6 +1107,7 @@ const recusarSocket = (socket, mensagem = 'Operação não permitida') => {
 
 io.on('connection', (socket) => {
     console.log(`[SOCKET] Novo cliente conectado: ${socket.id}`);
+    registrarSocketCalendario(io, socket);
 
     // ========================================
     // EVENTOS DE CONEXÃO/DESCONEXÃO
