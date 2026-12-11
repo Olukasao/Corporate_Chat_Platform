@@ -25,3 +25,22 @@ test('volume inválido ou ausente vira "sem informação" (versão antiga do app
     assert.equal(listarWorkspace(1).find((p) => p.usuario_id === 11).volume, 0);
     removerWorkspace('s3');
 });
+
+test('volume do Microsip Audio Agent vem à parte do Workspace', () => {
+    registrarWorkspace('ag1', { usuarioId: 21, empresaId: 7, versao: '0.7.48' });
+    let p = listarWorkspace(7).find((u) => u.usuario_id === 21);
+    assert.equal(p.agente_som, 'sem-info');
+    assert.equal(p.agente_volume, null);
+    registrarSom('ag1', { mudo: false, sessoes: 0, nivel: null, agente: { sessoes: 1, nivel: 64, mudo: false } });
+    p = listarWorkspace(7).find((u) => u.usuario_id === 21);
+    assert.equal(p.agente_som, 'ok');
+    assert.equal(p.agente_volume, 64);
+    assert.equal(p.volume, null);
+    registrarSom('ag1', { mudo: false, sessoes: 1, nivel: 90, agente: { sessoes: 1, nivel: 0, mudo: true } });
+    p = listarWorkspace(7).find((u) => u.usuario_id === 21);
+    assert.equal(p.agente_som, 'mudo');
+    assert.equal(p.agente_volume, 0);
+    registrarSom('ag1', { mudo: false, sessoes: 1, nivel: 90, agente: null });
+    assert.equal(listarWorkspace(7).find((u) => u.usuario_id === 21).agente_som, 'sem-info');
+    removerWorkspace('ag1');
+});

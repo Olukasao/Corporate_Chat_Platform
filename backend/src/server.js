@@ -482,6 +482,8 @@ const removerAudioAgent = (socket) => {
 };
 const obterSocketsDoAudioAgent = (usuarioId) => Array.from(audioAgentsPorUsuario.get(String(usuarioId)) || [])
     .filter((socketId) => io.sockets.sockets.has(socketId));
+// Painel do Admin (Usando o aplicativo agora): mostra se a pessoa tem o Microsip Audio Agent ligado.
+app.set('audioAgentLigado', (usuarioId) => obterSocketsDoAudioAgent(usuarioId).length > 0);
 /** Para onde mandar um efeito sonoro: o agente, se estiver ligado (toca com o Workspace aberto ou fechado, sem tocar duas vezes); senão, o Workspace. */
 const obterSocketsDoSom = (usuarioId) => {
     const agentes = obterSocketsDoAudioAgent(usuarioId);
@@ -1246,8 +1248,8 @@ io.on('connection', (socket) => {
     socket.on('workspace_som', async (data) => {
         try {
             const usuario = await autenticarSocketUsuario(socket);
-            if (Date.now() - ultimoPedidoVolume < 3 * 60_000) console.log(`[WORKSPACE] Som de ${usuario.nome}: sessoes=${data?.sessoes} nivel=${data?.nivel} mudo=${data?.mudo}`);
-            if (registrarSom(socket.id, { mudo: data?.mudo, sessoes: data?.sessoes, nivel: data?.nivel })) io.to(`empresa_${usuario.empresa_id}`).emit('workspace_presence_changed');
+            if (Date.now() - ultimoPedidoVolume < 3 * 60_000) console.log(`[WORKSPACE] Som de ${usuario.nome}: sessoes=${data?.sessoes} nivel=${data?.nivel} mudo=${data?.mudo} agente=${data?.agente ? `${data.agente.nivel}%${data.agente.mudo ? ' mudo' : ''}` : '-'}`);
+            if (registrarSom(socket.id, { mudo: data?.mudo, sessoes: data?.sessoes, nivel: data?.nivel, agente: data?.agente })) io.to(`empresa_${usuario.empresa_id}`).emit('workspace_presence_changed');
         } catch (err) {
             console.error('[SOCKET] Estado do som recusado:', err.message);
         }

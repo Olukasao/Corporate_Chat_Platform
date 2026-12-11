@@ -16,10 +16,15 @@ export function registrarWorkspace(socketId, { usuarioId, empresaId, versao, dis
 }
 
 /** O app informou o estado do som no Windows (mudo ou não). `sessoes` = quantas vezes o Windows já registrou som do app. */
-export function registrarSom(socketId, { mudo, sessoes, nivel }) {
+export function registrarSom(socketId, { mudo, sessoes, nivel, agente }) {
     const atual = conexoes.get(socketId);
     if (!atual) return false;
     const n = Number(nivel);
+    // Microsip Audio Agent do mesmo PC (o Workspace lê o volume dele no Windows). null = o Windows ainda não registrou som do agente.
+    const an = Number(agente?.nivel);
+    atual.agenteSom = agente && Number(agente.sessoes) > 0
+        ? { mudo: agente.mudo === true, nivel: agente.nivel !== null && agente.nivel !== undefined && Number.isFinite(an) && an >= 0 && an <= 100 ? Math.round(an) : null }
+        : null;
     atual.som = { mudo: mudo === true, sessoes: Math.max(0, Math.min(99, Number(sessoes) || 0)), nivel: nivel !== null && nivel !== undefined && Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n) : null, em: new Date().toISOString() };
     return true;
 }
@@ -42,9 +47,13 @@ export function listarWorkspace(empresaId) {
     const porUsuario = new Map();
     for (const c of conexoes.values()) {
         if (c.empresaId !== Number(empresaId)) continue;
-        const u = porUsuario.get(c.usuarioId) || { usuario_id: c.usuarioId, versoes: new Set(), desde: c.desde, janelas: 0, som: "sem-info", volume: null };
+        const u = porUsuario.get(c.usuarioId) || { usuario_id: c.usuarioId, versoes: new Set(), desde: c.desde, janelas: 0, som: "sem-info", volume: null, agenteSom: "sem-info", agenteVolume: null };
         if (c.som) u.som = c.som.mudo ? "mudo" : u.som === "mudo" ? "mudo" : c.som.sessoes ? "ok" : u.som;
         if (c.som && c.som.nivel !== null && c.som.nivel !== undefined) u.volume = u.volume === null ? c.som.nivel : Math.min(u.volume, c.som.nivel);
+        if (c.agenteSom) {
+            u.agenteSom = c.agenteSom.mudo || u.agenteSom === "mudo" ? "mudo" : "ok";
+            if (c.agenteSom.nivel !== null) u.agenteVolume = u.agenteVolume === null ? c.agenteSom.nivel : Math.min(u.agenteVolume, c.agenteSom.nivel);
+        }
         if (c.versao) u.versoes.add(c.versao);
         if (c.desde < u.desde) u.desde = c.desde;
         u.janelas += 1;
@@ -57,6 +66,8 @@ export function listarWorkspace(empresaId) {
         janelas: u.janelas,
         som: u.som,
         volume: u.volume,
+        agente_som: u.agenteSom,
+        agente_volume: u.agenteVolume,
     }));
 }
 

@@ -16660,6 +16660,7 @@ route.get("/admin/workspace/online", authMiddleware, requireAdmin, async (req, r
             WHERE u.empresa_id = ? AND u.deletado_em IS NULL AND u.id IN (?)
         `, [empresaId, online.map((o) => o.usuario_id)]);
         const porId = new Map(usuarios.map((u) => [Number(u.id), u]));
+        const agenteLigado = req.app.get("audioAgentLigado");
 
         res.json(online
             .filter((o) => porId.has(o.usuario_id))
@@ -16677,6 +16678,9 @@ route.get("/admin/workspace/online", authMiddleware, requireAdmin, async (req, r
                     janelas: o.janelas,
                     som: o.som,
                     volume: o.volume,
+                    agente_ligado: typeof agenteLigado === "function" ? agenteLigado(o.usuario_id) : false,
+                    agente_som: o.agente_som,
+                    agente_volume: o.agente_volume,
                 };
             })
             .sort((a, b) => String(a.nome).localeCompare(String(b.nome), "pt-BR")));
