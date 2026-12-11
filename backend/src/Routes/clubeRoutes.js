@@ -30,6 +30,11 @@ export function criarRotasClube({ auth = authMiddleware, servico = criarServicoC
             return r;
         }, "Não foi possível confirmar a indicação."),
     );
+
+    // Sorteios, prêmios e ganhadores (Admin do Clube no Workspace). Mesma regra: só área Marketing.
+    router.get("/admin/painel", responder((req) => servico.admin("GET", req.query?.arquivadas === "1" ? "/painel?arquivadas=1" : "/painel", null, req.user?.nome), "Não foi possível carregar os sorteios."));
+    router.get("/admin/campanhas/:id/regulamento", responder((req) => servico.admin("GET", `/campanhas/${String(req.params.id)}/regulamento`, null, req.user?.nome), "Não foi possível carregar o regulamento."));
+    router.post(/^\/admin(\/.+)$/, responder((req) => servico.admin("POST", req.params[0], req.body, req.user?.nome), "Não foi possível concluir agora."));
     return router;
 }
 
