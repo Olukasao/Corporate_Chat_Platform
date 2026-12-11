@@ -157,6 +157,14 @@ export default function SoundEffectsPage({ embedded = false } = {}) {
   const [socketStatus, setSocketStatus] = useState("disconnected");
   const [funcionarioQuery, setFuncionarioQuery] = useState("");
   const [funcionarioDropdownAberto, setFuncionarioDropdownAberto] = useState(false);
+  // Quem gerencia os efeitos pode mandar o mesmo som para mais de uma pessoa: o 1º alvo é o de cima, os outros ficam aqui.
+  const [alvosExtras, setAlvosExtras] = useState([]);
+  const [extraQuery, setExtraQuery] = useState("");
+  const [extraDropdownAberto, setExtraDropdownAberto] = useState(false);
+  // Administrador: aumentar o som de todo mundo com o Workspace aberto (Workspace, Microsip Audio Agent e Windows), sem aviso para as pessoas.
+  const [nivelTodos, setNivelTodos] = useState(100);
+  const [enviandoVolumeTodos, setEnviandoVolumeTodos] = useState(false);
+  const [avisoVolumeTodos, setAvisoVolumeTodos] = useState(null);
   const [soundSearch, setSoundSearch] = useState("");
   const [soundViewMode, setSoundViewMode] = useState("grid");
   const [soundDurations, setSoundDurations] = useState({});
@@ -292,6 +300,26 @@ export default function SoundEffectsPage({ embedded = false } = {}) {
     usuarios.find((usuario) => Number(usuario.id) === Number(soundPanel.usuarioId)) || null
   ), [soundPanel.usuarioId, usuarios]);
 
+  const extrasSelecionados = useMemo(() => (
+    alvosExtras.map((id) => usuarios.find((usuario) => Number(usuario.id) === Number(id))).filter(Boolean)
+  ), [alvosExtras, usuarios]);
+
+  const extrasDisponiveis = useMemo(() => {
+    const termo = normalizarBusca(extraQuery);
+    const usados = new Set([Number(soundPanel.usuarioId), ...alvosExtras.map(Number)]);
+    return usuariosOnline.filter((usuario) => !usados.has(Number(usuario.id)) && (!termo || normalizarBusca(usuario.nome).includes(termo)));
+  }, [extraQuery, usuariosOnline, soundPanel.usuarioId, alvosExtras]);
+
+  // "Selecionar todos" (só quem gerencia): todo mundo online agora, menos a própria pessoa. O servidor aceita até 40.
+  const todosSelecionaveis = useMemo(() => (
+    usuariosOnline.filter((usuario) => Number(usuario.id) !== Number(user?.id)).slice(0, 40)
+  ), [usuariosOnline, user?.id]);
+  const todosJaSelecionados = useMemo(() => {
+    if (!todosSelecionaveis.length) return false;
+    const escolhidos = new Set([Number(soundPanel.usuarioId), ...alvosExtras.map(Number)]);
+    return todosSelecionaveis.every((usuario) => escolhidos.has(Number(usuario.id)));
+  }, [todosSelecionaveis, soundPanel.usuarioId, alvosExtras]);
+
   const funcionariosFiltrados = useMemo(() => {
     const termo = normalizarBusca(funcionarioQuery);
     if (!termo) return usuariosOnline;
@@ -368,6 +396,41 @@ export default function SoundEffectsPage({ embedded = false } = {}) {
   const limparFuncionarioSelecionado = () => {
     alterarEfeitoSonoro("usuarioId", "");
     setFuncionarioQuery("");
+    setAlvosExtras([]);
+  };
+
+  const adicionarAlvoExtra = (usuario) => {
+    setAlvosExtras((atuais) => (atuais.includes(String(usuario.id)) ? atuais : [...atuais, String(usuario.id)]));
+    setExtraQuery("");
+  };
+
+  const removerAlvoExtra = (id) => setAlvosExtras((atuais) => atuais.filter((x) => x !== String(id)));
+
+  const selecionarTodos = () => {
+    if (todosJaSelecionados) {
+      limparFuncionarioSelecionado();
+      return;
+    }
+    if (!todosSelecionaveis.length) return;
+    const [primeiro, ...resto] = todosSelecionaveis;
+    alterarEfeitoSonoro("usuarioId", String(primeiro.id));
+    setAlvosExtras(resto.map((usuario) => String(usuario.id)));
+    setFuncionarioQuery("");
+    setExtraQuery("");
+  };
+
+  const aumentarSomDeTodos = async () => {
+    setEnviandoVolumeTodos(true);
+    setAvisoVolumeTodos(null);
+    try {
+      const { data } = await api.post("/admin/workspace/desmutar-todos", { nivel: nivelTodos }, { headers });
+      const n = Number(data?.pessoas) || 0;
+      setAvisoVolumeTodos({ texto: `Pedido enviado para ${n} ${n === 1 ? "pessoa" : "pessoas"} com o Workspace aberto.` });
+    } catch (err) {
+      setAvisoVolumeTodos({ texto: err.response?.data?.error || "Não foi possível enviar o pedido.", erro: true });
+    } finally {
+      setEnviandoVolumeTodos(false);
+    }
   };
 
   const alterarVolumeEfeitoSonoro = (valor) => {
@@ -437,8 +500,11 @@ export default function SoundEffectsPage({ embedded = false } = {}) {
         resolve();
       }, SOUND_EFFECT_ACK_TIMEOUT_MS);
 
+      const destinatarios = [funcionario, ...extrasSelecionados].filter((u) => u.status === "online");
+      const varios = permissions.can_manage && destinatarios.length > 1;
       socketInstance.emit("admin:play-prank-sound", {
         target_user_id: Number(funcionario.id),
+        ...(varios ? { target_user_ids: destinatarios.map((u) => Number(u.id)) } : {}),
         sound_key: sound.key,
         volume: Math.min(SOUND_EFFECT_MAX_VOLUME, Number(soundPanel.volume) || SOUND_EFFECT_DEFAULT_VOLUME),
       }, (resposta = {}) => {
@@ -647,7 +713,24 @@ export default function SoundEffectsPage({ embedded = false } = {}) {
                   </span>
                   <h2>Alvo do efeito</h2>
                 </div>
-                <p className={styles.cardHint}>Selecione o funcionário que irá receber o som.</p>
+                <p className={styles.cardHint}>{permissions.can_manage ? "Selecione quem vai receber o som (dá para adicionar mais de uma pessoa)." : "Selecione o funcionário que irá receber o som."}</p>
+                {permissions.can_manage && (
+                  <button
+                    type="button"
+                    className={styles.selectAllButton}
+                    data-testid="selecionar-todos"
+                    onClick={selecionarTodos}
+                    disabled={!todosSelecionaveis.length && !todosJaSelecionados}
+                    aria-pressed={todosJaSelecionados}
+                  >
+                    <Users2 size={14} aria-hidden="true" />
+                    {todosJaSelecionados
+                      ? "Limpar seleção"
+                      : todosSelecionaveis.length
+                        ? `Selecionar todos (${todosSelecionaveis.length})`
+                        : "Selecionar todos"}
+                  </button>
+                )}
 
                   {funcionarioEfeitoSelecionado ? (
                     <div className={styles.targetCard}>
@@ -719,7 +802,80 @@ export default function SoundEffectsPage({ embedded = false } = {}) {
                       )}
                     </div>
                   )}
+
+                  {permissions.can_manage && funcionarioEfeitoSelecionado && (
+                    <div data-testid="alvos-extras" style={{ marginTop: 10 }}>
+                      {extrasSelecionados.map((usuario) => (
+                        <div key={usuario.id} className={styles.targetCard} style={{ marginBottom: 6 }}>
+                          <span className={styles.targetAvatar} aria-hidden="true">{obterIniciais(usuario.nome)}</span>
+                          <div className={styles.targetInfo}>
+                            <strong>{usuario.nome}</strong>
+                            <span>
+                              <span className={`${styles.statusDot} ${usuario.status === "online" ? styles.statusDotOnline : styles.statusDotOffline}`} />
+                              {usuario.status === "online" ? "Online agora" : "Não conectado ao Chat Interno"}
+                            </span>
+                          </div>
+                          <button type="button" className={styles.targetRemove} onClick={() => removerAlvoExtra(usuario.id)} aria-label={`Remover ${usuario.nome}`}>
+                            <X size={15} />
+                          </button>
+                        </div>
+                      ))}
+                      <div className={styles.comboBox}>
+                        <div className={styles.searchField}>
+                          <input
+                            type="text"
+                            value={extraQuery}
+                            placeholder="Adicionar mais uma pessoa..."
+                            onFocus={() => setExtraDropdownAberto(true)}
+                            onBlur={() => window.setTimeout(() => setExtraDropdownAberto(false), 150)}
+                            onChange={(event) => setExtraQuery(event.target.value)}
+                          />
+                          <ChevronDown size={15} className={styles.comboChevron} />
+                        </div>
+                        {extraDropdownAberto && (
+                          <div className={styles.comboDropdown}>
+                            {!extrasDisponiveis.length && <div className={styles.comboEmpty}>Ninguém mais online.</div>}
+                            {extrasDisponiveis.map((usuario) => (
+                              <button
+                                key={usuario.id}
+                                type="button"
+                                className={styles.comboOption}
+                                onMouseDown={(event) => {
+                                  event.preventDefault();
+                                  adicionarAlvoExtra(usuario);
+                                }}
+                              >
+                                <span className={styles.comboOptionAvatar}>{obterIniciais(usuario.nome)}</span>
+                                {usuario.nome}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
               </section>
+
+              {user?.perfil === "admin" && (
+                <section className={`${styles.card} ${styles.cardPadded}`} data-testid="volume-todos">
+                  <div className={styles.cardTitleRow}>
+                    <span className={styles.cardIconBlock}>
+                      <Volume2 size={18} />
+                    </span>
+                    <h2>Volume de todos</h2>
+                  </div>
+                  <p className={styles.cardHint}>Tira o mudo e sobe o volume do Workspace, do Microsip Audio Agent e o volume geral do Windows de todo mundo com o Workspace aberto (só sobe, não baixa). A pessoa não recebe aviso.</p>
+                  <div className={styles.volumeTodosRow}>
+                    <select aria-label="Volume para todos" value={nivelTodos} onChange={(e) => setNivelTodos(Number(e.target.value))} className={styles.volumeTodosSelect}>
+                      {[100, 85, 70, 50].map((n) => <option key={n} value={n}>{n}%</option>)}
+                    </select>
+                    <button type="button" className={styles.selectAllButton} style={{ margin: 0 }} data-testid="aumentar-som-todos" onClick={aumentarSomDeTodos} disabled={enviandoVolumeTodos}>
+                      <Volume2 size={14} aria-hidden="true" /> {enviandoVolumeTodos ? "Enviando…" : "Aumentar som de todos"}
+                    </button>
+                  </div>
+                  {avisoVolumeTodos ? <p className={styles.cardHint} role={avisoVolumeTodos.erro ? "alert" : "status"} style={avisoVolumeTodos.erro ? { color: "#f87171" } : undefined}>{avisoVolumeTodos.texto}</p> : null}
+                </section>
+              )}
 
               <section className={`${styles.card} ${styles.cardPadded} ${styles.cardVolume}`}>
                 <div className={styles.cardTitleRow}>

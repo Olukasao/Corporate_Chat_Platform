@@ -1447,3 +1447,57 @@
     display: none;
   }
 }
+
+/* "Selecionar todos" no card Alvo do efeito e botão do card Volume de todos */
+.selectAllButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  min-height: 36px;
+  margin: 8px 0 10px;
+  padding: 0 14px;
+  border: 1px solid rgba(24, 224, 192, 0.35);
+  border-radius: 999px;
+  background: rgba(24, 224, 192, 0.08);
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.selectAllButton:hover:not(:disabled) {
+  background: rgba(24, 224, 192, 0.16);
+  border-color: rgba(24, 224, 192, 0.55);
+}
+
+.selectAllButton[aria-pressed="true"] {
+  color: var(--text-secondary);
+  border-color: var(--border);
+  background: transparent;
+}
+
+.selectAllButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.volumeTodosRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.volumeTodosSelect {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card-inset, #091625);
+  color: inherit;
+  font: inherit;
+}
