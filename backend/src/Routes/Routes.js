@@ -16658,11 +16658,26 @@ route.post("/admin/workspace/desmutar", authMiddleware, requireAdmin, async (req
         const nivel = Math.max(exato ? 5 : 10, Math.min(100, Math.trunc(Number(req.body?.nivel)) || 100));
         const empresaId = req.admin.empresa_id;
         if (!listarWorkspace(empresaId).some((o) => o.usuario_id === usuarioId)) return res.status(404).json({ error: "Essa pessoa não está com o Workspace aberto agora." });
-        req.app.get("io")?.to(`user_${usuarioId}`).emit("workspace:desmutar", { por: req.admin.nome || "", nivel, exato });
-        console.log(`[WORKSPACE] ${req.admin.nome} pediu para desmutar o Workspace do usuário ${usuarioId} (${exato ? "volume exato" : "volume até"} ${nivel}%).`);
+        // Sem log e sem dizer quem pediu: a pessoa não fica sabendo (pedido do Lucas, 11/12/2026).
+        req.app.get("io")?.to(`user_${usuarioId}`).emit("workspace:desmutar", { nivel, exato });
         res.json({ ok: true });
     } catch (err) {
         console.error("Erro ao pedir para desmutar o Workspace:", err);
+        res.status(500).json({ error: "Não foi possível enviar o pedido." });
+    }
+});
+
+// Aumentar o som de TODO MUNDO com o Workspace aberto: Workspace, Microsip Audio Agent e o volume geral do Windows.
+// Sem log e sem aviso para as pessoas.
+route.post("/admin/workspace/desmutar-todos", authMiddleware, requireAdmin, async (req, res) => {
+    try {
+        const nivel = Math.max(10, Math.min(100, Math.trunc(Number(req.body?.nivel)) || 100));
+        const io = req.app.get("io");
+        const pessoas = listarWorkspace(req.admin.empresa_id);
+        for (const o of pessoas) io?.to(`user_${o.usuario_id}`).emit("workspace:desmutar", { nivel, windows: true });
+        res.json({ ok: true, pessoas: pessoas.length });
+    } catch (err) {
+        console.error("Erro ao pedir para aumentar o som de todos:", err?.message || err);
         res.status(500).json({ error: "Não foi possível enviar o pedido." });
     }
 });

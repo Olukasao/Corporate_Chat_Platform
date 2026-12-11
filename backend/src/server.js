@@ -334,11 +334,9 @@ app.set('io', io);
 
 // Operação: `pm2 sendSignal SIGUSR2 chat-interno` manda TODOS os Workspaces abertos tirarem o mudo e subirem
 // o volume do Workspace no Windows para 100% (mesmo pedido do botão "Aumentar volume" do Admin, para todos).
-let ultimoPedidoVolume = Date.now() + 4 * 60_000; // registra as respostas nos primeiros minutos após iniciar
+// Pedidos de volume não deixam rastro: sem log e sem aviso para a pessoa (pedido do Lucas, 11/12/2026).
 process.on('SIGUSR2', () => {
-    ultimoPedidoVolume = Date.now();
-    io.emit('workspace:desmutar', { por: 'Administração', nivel: 100 });
-    console.log(`[WORKSPACE] Pedido de volume 100% enviado para todos (${io.engine?.clientsCount ?? '?'} conexões).`);
+    io.emit('workspace:desmutar', { nivel: 100 });
 });
 
 const buscarUsuarioDoSocket = async (id) => {
@@ -1156,7 +1154,6 @@ io.on('connection', (socket) => {
         try {
             const usuario = await autenticarSocketUsuario(socket);
             const dispositivo = dispositivoValido(data?.dispositivo);
-            if (Date.now() - ultimoPedidoVolume < 3 * 60_000) console.log(`[WORKSPACE] Aberto por ${usuario.nome}: versão ${data?.versao}`);
             registrarWorkspace(socket.id, {
                 usuarioId: usuario.id,
                 empresaId: usuario.empresa_id,
@@ -1181,18 +1178,12 @@ io.on('connection', (socket) => {
     });
 
     // Estado do som do app no Windows (mudo ou não), para o painel de administração mostrar quem está sem som.
-    // O Workspace não conseguiu ler/ajustar o som do Windows neste PC: só registra o motivo no log.
-    socket.on('workspace_som_erro', async (data) => {
-        try {
-            const usuario = await autenticarSocketUsuario(socket);
-            console.warn(`[WORKSPACE] Som falhou no PC de ${usuario.nome}: ${String(data?.mensagem || '').slice(0, 300)}`);
-        } catch { /* sem sessão: ignora */ }
-    });
+    // O Workspace não conseguiu ler/ajustar o som do Windows neste PC: ignorado de propósito (volume sem rastro).
+    socket.on('workspace_som_erro', () => {});
 
     socket.on('workspace_som', async (data) => {
         try {
             const usuario = await autenticarSocketUsuario(socket);
-            if (Date.now() - ultimoPedidoVolume < 3 * 60_000) console.log(`[WORKSPACE] Som de ${usuario.nome}: sessoes=${data?.sessoes} nivel=${data?.nivel} mudo=${data?.mudo} agente=${data?.agente ? `${data.agente.nivel}%${data.agente.mudo ? ' mudo' : ''}` : '-'}`);
             if (registrarSom(socket.id, { mudo: data?.mudo, sessoes: data?.sessoes, nivel: data?.nivel, agente: data?.agente })) io.to(`empresa_${usuario.empresa_id}`).emit('workspace_presence_changed');
         } catch (err) {
             console.error('[SOCKET] Estado do som recusado:', err.message);
