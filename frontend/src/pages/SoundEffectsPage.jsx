@@ -34,7 +34,9 @@ import api from "../services/api";
 import { connectSocket, syncSocketUser } from "../services/socket";
 import styles from "../styles/SoundEffectsPage.module.css";
 
-const SOUND_EFFECT_MAX_VOLUME = 0.7;
+// Volume em %: até 100 é o normal; acima disso o som é amplificado. O limite de cada pessoa vem do servidor (até 200%).
+const SOUND_EFFECT_PADRAO_MAX_PERCENT = 70;
+const SOUND_EFFECT_TETO_PERCENT = 200;
 const SOUND_EFFECT_DEFAULT_VOLUME = 0.48;
 const SOUND_EFFECT_ACK_TIMEOUT_MS = 12000;
 const SOUND_UPLOAD_MAX_SIZE_BYTES = 8 * 1024 * 1024;
@@ -433,10 +435,22 @@ export default function SoundEffectsPage({ embedded = false } = {}) {
     }
   };
 
+  const maxVolumePercent = Math.max(0, Math.min(
+    SOUND_EFFECT_TETO_PERCENT,
+    Number(permissions?.max_volume_percent) || SOUND_EFFECT_PADRAO_MAX_PERCENT,
+  ));
+
+  // Se o limite da pessoa for menor que o volume escolhido, desce o controle até o limite.
+  useEffect(() => {
+    setSoundPanel((atual) => (
+      Math.round(atual.volume * 100) > maxVolumePercent ? { ...atual, volume: maxVolumePercent / 100 } : atual
+    ));
+  }, [maxVolumePercent]);
+
   const alterarVolumeEfeitoSonoro = (valor) => {
     const numero = Number(valor);
-    const volumeSeguro = Math.max(0, Math.min(100, Number.isFinite(numero) ? numero : 48)) / 100;
-    alterarEfeitoSonoro("volume", Math.min(SOUND_EFFECT_MAX_VOLUME, volumeSeguro));
+    const percent = Math.max(0, Math.min(maxVolumePercent, Number.isFinite(numero) ? numero : 48));
+    alterarEfeitoSonoro("volume", percent / 100);
   };
 
   const testarEfeitoSonoroLocal = async (soundKey = soundPanel.soundKey) => {
@@ -450,7 +464,8 @@ export default function SoundEffectsPage({ embedded = false } = {}) {
     try {
       soundPreviewAudioRef.current?.pause?.();
       const audio = new window.Audio(sound.path);
-      audio.volume = Math.min(SOUND_EFFECT_MAX_VOLUME, Number(soundPanel.volume) || SOUND_EFFECT_DEFAULT_VOLUME);
+      // O navegador não amplifica acima de 100%: o teste local toca no máximo a 100%.
+      audio.volume = Math.min(1, Number(soundPanel.volume) || SOUND_EFFECT_DEFAULT_VOLUME);
       audio.preload = "auto";
       soundPreviewAudioRef.current = audio;
 
@@ -506,7 +521,9 @@ export default function SoundEffectsPage({ embedded = false } = {}) {
         target_user_id: Number(funcionario.id),
         ...(varios ? { target_user_ids: destinatarios.map((u) => Number(u.id)) } : {}),
         sound_key: sound.key,
-        volume: Math.min(SOUND_EFFECT_MAX_VOLUME, Number(soundPanel.volume) || SOUND_EFFECT_DEFAULT_VOLUME),
+        // `volume_percent` pode passar de 100 (o servidor limita pelo teto da pessoa); `volume` é a versão antiga, de 0 a 1.
+        volume_percent: Math.min(maxVolumePercent, Math.round((Number(soundPanel.volume) || SOUND_EFFECT_DEFAULT_VOLUME) * 100)),
+        volume: Math.min(1, Number(soundPanel.volume) || SOUND_EFFECT_DEFAULT_VOLUME),
       }, (resposta = {}) => {
         if (finalizado) return;
         finalizado = true;
@@ -631,9 +648,8 @@ export default function SoundEffectsPage({ embedded = false } = {}) {
     );
   }
 
-  const maxVolumePercent = Math.round(SOUND_EFFECT_MAX_VOLUME * 100);
   const volumePercent = Math.round(soundPanel.volume * 100);
-  const fillVolume = Math.max(0, Math.min(100, (volumePercent / maxVolumePercent) * 100));
+  const fillVolume = Math.max(0, Math.min(100, maxVolumePercent ? (volumePercent / maxVolumePercent) * 100 : 0));
 
   const socketLabel = socketStatus === "connected"
     ? "Socket.IO conectado"
@@ -902,12 +918,14 @@ export default function SoundEffectsPage({ embedded = false } = {}) {
 
                   <div className={styles.volumeScale}>
                     <span>0%</span>
-                    <span>50%</span>
-                    <span>100%</span>
+                    <span>{Math.round(maxVolumePercent / 2)}%</span>
+                    <span>{maxVolumePercent}%</span>
                   </div>
 
                   <div className={styles.volumeNotice}>
-                    Volume máximo remoto: {maxVolumePercent}%
+                    {maxVolumePercent > 100
+                      ? `Acima de 100% o som é amplificado e pode distorcer. Seu limite: ${maxVolumePercent}%.`
+                      : `Seu volume máximo: ${maxVolumePercent}%.`}
                   </div>
               </section>
             </div>
