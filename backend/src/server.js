@@ -562,65 +562,9 @@ const emitirRespostaEfeitoSonoro = (socket, callback, payload) => {
     socket.emit('admin:play-prank-sound:result', payload);
 };
 
-const registrarLogEfeitoSonoro = async ({
-    admin = null,
-    alvo = null,
-    soundKey = null,
-    sound = null,
-    volume = null,
-    sucesso = false,
-    erro = '',
-    socketsEnviados = 0,
-} = {}) => {
-    const horario = new Date().toISOString();
-    const soundLabel = sound?.label || soundKey || 'som desconhecido';
-    const adminNome = admin?.nome || `usuario ${admin?.id || 'desconhecido'}`;
-    const alvoNome = alvo?.nome || `usuario ${alvo?.id || 'desconhecido'}`;
-
-    if (sucesso) {
-        console.log(`[SOUND_EFFECTS] ${adminNome} tocou "${soundLabel}" para ${alvoNome} às ${horario}.`);
-    } else {
-        console.warn(`[SOUND_EFFECTS] Falha: ${adminNome} tentou tocar "${soundLabel}" para ${alvoNome} às ${horario}. Motivo: ${erro || 'erro desconhecido'}.`);
-    }
-
-    if (!admin?.id) return;
-
-    try {
-        await registrarAuditoria({
-            usuario: admin,
-            acao: sucesso ? 'TOCAR_EFEITO_SONORO' : 'ERRO_EFEITO_SONORO',
-            entidade: 'efeito_sonoro_remoto',
-            entidadeId: alvo?.id || null,
-            tipo: AUDIT_TYPES.CHAT,
-            nivel: sucesso ? AUDIT_LEVELS.NORMAL : AUDIT_LEVELS.IMPORTANT,
-            origem: 'CHAT_INTERNO_SOCKET',
-            metadata: {
-                sucesso,
-                erro: erro || null,
-                usuario_disparo: {
-                    id: admin.id,
-                    nome: admin.nome,
-                    perfil: admin.perfil,
-                },
-                funcionario_alvo: alvo ? {
-                    id: alvo.id,
-                    nome: alvo.nome,
-                    email: alvo.email,
-                } : null,
-                som: sound ? {
-                    key: soundKey,
-                    label: sound.label,
-                    path: sound.path,
-                } : { key: soundKey },
-                volume,
-                sockets_enviados: socketsEnviados,
-                criado_em: horario,
-            },
-        });
-    } catch (err) {
-        console.error('[SOUND_EFFECTS] Erro ao registrar auditoria do efeito sonoro:', err);
-    }
-};
+// Efeitos sonoros não deixam rastro: nada no log do servidor nem na Auditoria (pedido do Lucas, 11/12/2026).
+// A função fica para não mexer nos pontos que a chamam.
+const registrarLogEfeitoSonoro = async () => {};
 
 const previewMensagem = (tipoMensagem = 'texto', mensagem = '') => {
     if (tipoMensagem === 'imagem') return '[Imagem]';

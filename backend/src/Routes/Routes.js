@@ -15761,29 +15761,6 @@ const uploadEfeitoSonoroHandler = async (req, res) => {
         });
 
         const usuarioSom = req.soundEffectUser || req.user;
-        console.log(`[SOUND_EFFECTS] ${usuarioSom.nome} enviou o áudio "${sound.label}" para efeitos sonoros.`);
-
-        try {
-            await registrarAuditoria({
-                usuario: usuarioSom,
-                acao: "UPLOAD_EFEITO_SONORO",
-                entidade: "efeito_sonoro_remoto",
-                entidadeId: sound.key,
-                tipo: AUDIT_TYPES.CHAT,
-                nivel: AUDIT_LEVELS.IMPORTANT,
-                origem: "CHAT_INTERNO_EFEITOS_SONOROS",
-                metadata: {
-                    som: sound,
-                    original_name: req.file.originalname,
-                    size: req.file.size,
-                    mime: req.file.mimetype,
-                },
-                req,
-            });
-        } catch (auditErr) {
-            console.error("Erro ao registrar auditoria de upload de efeito sonoro:", auditErr);
-        }
-
         res.status(201).json({
             sound,
             sounds: filtrarSonsVisiveis(listAllowedSoundEffects(), await obterPermissaoEfeitosSonoros(usuarioSom)),
@@ -15813,22 +15790,6 @@ route.delete("/sound-effects/:soundKey", authMiddleware, requireSoundEffectAcces
     try {
         const sound = deleteSoundEffect(req.params.soundKey);
         if (!sound) return res.status(404).json({ error: "Áudio não encontrado." });
-        console.log(`[SOUND_EFFECTS] ${usuario.nome} apagou o áudio "${sound.label}".`);
-        try {
-            await registrarAuditoria({
-                usuario,
-                acao: "EXCLUIR_EFEITO_SONORO",
-                entidade: "efeito_sonoro_remoto",
-                entidadeId: sound.key,
-                tipo: AUDIT_TYPES.CHAT,
-                nivel: AUDIT_LEVELS.IMPORTANT,
-                origem: "CHAT_INTERNO_EFEITOS_SONOROS",
-                metadata: { som: sound },
-                req,
-            });
-        } catch (auditErr) {
-            console.error("Erro ao registrar auditoria de exclusão de efeito sonoro:", auditErr);
-        }
         res.json({ removed: sound.key, sounds: filtrarSonsVisiveis(listAllowedSoundEffects(), await obterPermissaoEfeitosSonoros(usuario)) });
     } catch (err) {
         console.error("Erro ao apagar efeito sonoro:", err);
@@ -15905,8 +15866,6 @@ route.put("/sound-effects/permissions/:userId/hidden-sounds", authMiddleware, re
             targetUserId: req.params.userId,
             hidden: req.body?.hidden,
         });
-
-        console.log(`[SOUND_EFFECTS] ${(req.soundEffectUser || req.user).nome} escondeu ${escondidos.length} som(ns) do usuário ${req.params.userId}.`);
 
         res.json({
             users: await listarPermissoesEfeitosSonoros(req.soundEffectUser || req.user),
