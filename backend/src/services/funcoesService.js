@@ -22,6 +22,8 @@ export const MODULOS = [
     // Entra no roteador do cliente: só aparece para o setor que o administrador marcar (nunca por padrão)
     { id: "roteador", rotulo: "Roteador do cliente", grupo: "Operação", fechado: true },
     { id: "suporte", rotulo: "Suporte T.I.", grupo: "Operação" },
+    // Lista de clientes em atraso (dado financeiro): fechado, só administrador ou setor marcado
+    { id: "cobranca", rotulo: "Clientes em atraso", grupo: "Operação", fechado: true },
     { id: "cursos", rotulo: "Cursos", grupo: "Conteúdo" },
     { id: "marketing", rotulo: "Marketing", grupo: "Conteúdo" },
     { id: "acervo", rotulo: "Acervo", grupo: "Conteúdo", desde: "2026-12-03" },
