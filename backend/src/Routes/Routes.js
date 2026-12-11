@@ -33,6 +33,7 @@ import reavisoRoutes from "./reavisoRoutes.js";
 import lembretesRoutes from "./lembretesRoutes.js";
 import calendarioRoutes from "./calendarioRoutes.js";
 import marketingRoutes from "./marketingRoutes.js";
+import clubeRoutes from "./clubeRoutes.js";
 import iaResumoRoutes from "./iaResumoRoutes.js";
 import assistenteRoutes from "./assistenteRoutes.js";
 import phoneRoutes, { criarPhoneAdminRoutes } from "./phoneRoutes.js";
@@ -18211,6 +18212,7 @@ route.use("/cursos", cursosRoutes);
 route.use("/acervo", acervoRoutes);
 route.use("/reaviso", reavisoRoutes);
 route.use("/marketing", marketingRoutes);
+route.use("/clube", clubeRoutes);
 route.use("/ia/assistente", assistenteRoutes);
 route.use("/lembretes", lembretesRoutes);
 // Workscape Pulse (Calendário colaborativo): responde 404 enquanto WORKSCAPE_PULSE_CALENDAR_ENABLED não for "true".
