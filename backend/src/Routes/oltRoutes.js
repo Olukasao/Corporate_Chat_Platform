@@ -14,6 +14,7 @@ import { estabilidadeDoContrato, marcarUsoAnalises, obterInstaveis, obterRanking
 import { usuarioTemModulo } from "../services/funcoesService.js";
 import { sincronizarAlertasIgnorados } from "../services/iaAdminService.js";
 import { searchCustomers } from "../services/sgpCustomerService.js";
+import { buscarOnus, fichaDaOnu, obterSaudeBase } from "../services/oltSaudeService.js";
 
 // Incidentes de rede (OLT Cloud), somente leitura. Quem já tem acesso aos diagnósticos de rede (NOC) vê a tela.
 const router = Router();
@@ -165,6 +166,42 @@ router.get("/integrations/olt/ranking", authMiddleware, exigirPermissao, async (
     if (!lerConfigurada(res)) return undefined;
     try {
         return res.json({ configurada: true, ...(await obterRankingPons()) });
+    } catch (erro) {
+        return responderErro(res, erro);
+    }
+});
+
+// Saúde do sinal da base: totais, distribuição (bom/baixo/crítico/alto/sem leitura) e piores sinais.
+router.get("/integrations/olt/saude", authMiddleware, exigirPermissao, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!lerConfigurada(res)) return undefined;
+    try {
+        marcarUsoAnalises();
+        return res.json({ configurada: true, ...(await obterSaudeBase({ dbm: req.query?.dbm })) });
+    } catch (erro) {
+        return responderErro(res, erro);
+    }
+});
+
+// Busca de ONU por série ou contrato (na lista já lida da OLT Cloud).
+router.get("/integrations/olt/onus", authMiddleware, exigirPermissao, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!lerConfigurada(res)) return undefined;
+    try {
+        return res.json({ configurada: true, itens: await buscarOnus(req.query?.q) });
+    } catch (erro) {
+        return responderErro(res, erro);
+    }
+});
+
+// Ficha da ONU com histórico de sinal (até 30 dias).
+router.get("/integrations/olt/onus/:id", authMiddleware, exigirPermissao, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!lerConfigurada(res)) return undefined;
+    try {
+        const ficha = await fichaDaOnu(req.params.id, { dias: req.query?.dias, dbm: req.query?.dbm });
+        if (!ficha) return res.status(404).json({ error: "ONU não encontrada na OLT Cloud." });
+        return res.json({ configurada: true, ...ficha });
     } catch (erro) {
         return responderErro(res, erro);
     }
