@@ -47,6 +47,13 @@ import chamadosRoutes from "./chamadosRoutes.js";
 import clienteLigacaoRoutes from "./clienteLigacaoRoutes.js";
 import roteadorRoutes from "./roteadorRoutes.js";
 import presencaRoutes from "./presencaRoutes.js";
+import {
+    agendar as agendarMensagem,
+    cancelarAgendada,
+    configurarEnvio as configurarEnvioAutomatico,
+    listarAgendadas,
+    respostaAutomatica,
+} from "../services/chatAutomaticoService.js";
 import escritorioRoutes from "./escritorioRoutes.js";
 import escritorioChatRoutes from "./escritorioChatRoutes.js";
 import navegadorRoutes, { criarRotasNavegadorAdmin } from "./navegadorRoutes.js";
@@ -13030,6 +13037,122 @@ route.delete("/chat/stickers/:stickerId/favorite", authMiddleware, async (req, r
     }
 });
 
+// ---------- Envio feito pelo servidor (mensagem agendada e resposta automática) ----------
+// Mesmas regras do envio normal de texto: valida, acha/cria a conversa, grava e registra a auditoria.
+const enviarTextoDiretoComo = async ({ usuario, destinatarioId, texto, automatica = false }) => {
+    const erroMensagem = validarMensagem({ tipo_mensagem: "texto", mensagem: texto });
+    if (erroMensagem) throw Object.assign(new Error(erroMensagem), { status: 400 });
+    const [destino] = await db.query(
+        "SELECT id FROM usuarios WHERE id = ? AND empresa_id = ? AND deletado_em IS NULL LIMIT 1",
+        [destinatarioId, usuario.empresa_id],
+    );
+    if (!destino.length) throw Object.assign(new Error("A pessoa não está mais ativa."), { status: 404 });
+    let [conversa] = await db.query(`
+        SELECT id FROM conversas_diretas
+        WHERE (usuario1_id = ? AND usuario2_id = ?) OR (usuario1_id = ? AND usuario2_id = ?)
+        LIMIT 1
+    `, [usuario.id, destinatarioId, destinatarioId, usuario.id]);
+    if (!conversa.length) {
+        await db.query("INSERT INTO conversas_diretas (usuario1_id, usuario2_id) VALUES (?, ?)", [usuario.id, destinatarioId]);
+        [conversa] = await db.query(`
+            SELECT id FROM conversas_diretas
+            WHERE (usuario1_id = ? AND usuario2_id = ?) OR (usuario1_id = ? AND usuario2_id = ?)
+            LIMIT 1
+        `, [usuario.id, destinatarioId, destinatarioId, usuario.id]);
+    }
+    const conversaId = conversa[0].id;
+    const [result] = await db.query(
+        "INSERT INTO mensagens (remetente_id, conversa_direta_id, mensagem, tipo_mensagem) VALUES (?, ?, ?, 'texto')",
+        [usuario.id, conversaId, texto],
+    );
+    await db.query("UPDATE conversas_diretas SET atualizada_em = NOW() WHERE id = ?", [conversaId]);
+    await garantirTabelaConversasOcultas();
+    await db.query(
+        "DELETE FROM conversas_ocultas_usuario WHERE conversa_direta_id = ? AND usuario_id IN (?, ?)",
+        [conversaId, usuario.id, destinatarioId],
+    );
+    await registrarAuditoriaMensagem({
+        mensagemId: result.insertId,
+        usuarioId: usuario.id,
+        acao: "enviada",
+        valorNovo: {
+            conversa_direta_id: conversaId,
+            destinatario_id: Number(destinatarioId),
+            tipo_mensagem: "texto",
+            origem: automatica ? "resposta_automatica" : "agendada",
+        },
+    });
+    return { id: result.insertId, conversa_id: conversaId, mensagem: texto, criada_em: new Date() };
+};
+
+const enviarTextoGrupoComo = async ({ usuario, grupoId, texto }) => {
+    const erroMensagem = validarMensagem({ tipo_mensagem: "texto", mensagem: texto });
+    if (erroMensagem) throw Object.assign(new Error(erroMensagem), { status: 400 });
+    const grupo = await buscarGrupoDaEmpresa(grupoId, usuario.empresa_id);
+    if (!grupo) throw Object.assign(new Error("O grupo não existe mais."), { status: 404 });
+    const [membro] = await db.query("SELECT id FROM grupo_membros WHERE grupo_id = ? AND usuario_id = ?", [grupoId, usuario.id]);
+    if (!membro.length) throw Object.assign(new Error("Você não faz mais parte do grupo."), { status: 403 });
+    const mencoes = await detectarMencoesGrupo({ grupoId, mensagem: texto, remetenteId: usuario.id });
+    const [result] = await db.query(
+        "INSERT INTO mensagens (remetente_id, grupo_id, mensagem, tipo_mensagem) VALUES (?, ?, ?, 'texto')",
+        [usuario.id, grupoId, texto],
+    );
+    await marcarMensagemGrupoComoLidaPeloAutor(result.insertId, usuario.id);
+    await registrarAuditoriaMensagem({
+        mensagemId: result.insertId,
+        usuarioId: usuario.id,
+        acao: "enviada",
+        valorNovo: { grupo_id: Number(grupoId), tipo_mensagem: "texto", mencoes: mencoes.map((m) => m.id), origem: "agendada" },
+    });
+    return { id: result.insertId, mensagem: texto, mencoes, grupo_nome: grupo.nome || null, criada_em: new Date() };
+};
+
+configurarEnvioAutomatico({ direta: enviarTextoDiretoComo, grupo: enviarTextoGrupoComo });
+
+const podeEnviarParaDestino = (usuario) => async (tipo, destinoId) => {
+    if (tipo === "direta") {
+        if (Number(destinoId) === Number(usuario.id)) return false;
+        const [rows] = await db.query(
+            "SELECT id FROM usuarios WHERE id = ? AND empresa_id = ? AND deletado_em IS NULL LIMIT 1",
+            [destinoId, usuario.empresa_id],
+        );
+        return rows.length > 0;
+    }
+    const grupo = await buscarGrupoDaEmpresa(destinoId, usuario.empresa_id);
+    if (!grupo) return false;
+    const [membro] = await db.query("SELECT id FROM grupo_membros WHERE grupo_id = ? AND usuario_id = ?", [destinoId, usuario.id]);
+    return membro.length > 0;
+};
+
+const falhaAgendada = (res, err, padrao) => {
+    if (err?.status && err.status < 500) return res.status(err.status).json({ error: err.message });
+    console.error("[agendadas]", err);
+    return res.status(500).json({ error: padrao });
+};
+
+// Mensagens agendadas ("Enviar mais tarde"): só as da própria pessoa.
+route.get("/chat/agendadas", authMiddleware, async (req, res) => {
+    try {
+        const tipo = req.query.destino_tipo;
+        const destinoTipo = tipo === "direta" || tipo === "grupo" ? tipo : null;
+        res.setHeader("Cache-Control", "no-store");
+        res.json({ itens: await listarAgendadas({ usuario: req.user, destinoTipo, destinoId: destinoTipo ? Number(req.query.destino_id) : null }) });
+    } catch (err) { falhaAgendada(res, err, "Não foi possível carregar as mensagens agendadas."); }
+});
+
+route.post("/chat/agendadas", authMiddleware, async (req, res) => {
+    try {
+        res.status(201).json(await agendarMensagem({ usuario: req.user, dados: req.body || {}, podeEnviarPara: podeEnviarParaDestino(req.user) }));
+    } catch (err) { falhaAgendada(res, err, "Não foi possível agendar a mensagem."); }
+});
+
+route.delete("/chat/agendadas/:id", authMiddleware, async (req, res) => {
+    try {
+        await cancelarAgendada({ usuario: req.user, id: req.params.id });
+        res.json({ ok: true });
+    } catch (err) { falhaAgendada(res, err, "Não foi possível cancelar a mensagem."); }
+});
+
 // POST enviar mensagem direta
 route.post("/chat/enviar-direto", authMiddleware, async (req, res) => {
     try {
@@ -13198,6 +13321,10 @@ route.post("/chat/enviar-direto", authMiddleware, async (req, res) => {
             conversa_id: conversa[0].id,
             criada_em: new Date()
         });
+
+        // Situação com resposta automática ("Em almoço até 13:00…"): responde uma vez, sem atrasar este envio.
+        respostaAutomatica({ io: req.app.get("io"), remetente: req.user, destinatarioId: Number(usuario_id) })
+            .catch((e) => console.error("[resposta automática]", e?.message));
     } catch (err) {
         console.error("Erro ao enviar mensagem:", err);
         res.status(err.status || 500).json({ error: err.status ? err.message : "Erro ao enviar mensagem" });

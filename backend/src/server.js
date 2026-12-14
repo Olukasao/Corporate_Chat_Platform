@@ -30,6 +30,7 @@ import { getJwtSecret } from './config/authSecrets.js';
 import { lerCookieAgenda, validarSessaoAgenda } from './services/agendaSessionService.js';
 import { iniciarAgendaTecnicosResumo } from './services/agendaTecnicosResumoService.js';
 import { iniciarBriefing } from './services/briefingService.js';
+import { iniciarAgendadas } from './services/chatAutomaticoService.js';
 import { iniciarLembretes } from './services/lembretesAlarme.js';
 import { iniciarLembretesCalendario, registrarSocketCalendario } from './Routes/calendarioRoutes.js';
 import { iniciarMonitorOlt, oltCloudConfigurada } from './services/oltCloudService.js';
@@ -365,6 +366,8 @@ const autorizador = criarAutorizadorSocket(db);
 
 // Situação da agenda de técnicos para o card da home (evento agenda-tecnicos:resumo).
 iniciarAgendaTecnicosResumo(io);
+// Mensagens agendadas do chat ("Enviar mais tarde"): confere a fila a cada 20 s.
+iniciarAgendadas(io);
 // Workscape Pulse: só liga com WORKSCAPE_PULSE_CALENDAR_ENABLED=true (na produção fica desligado).
 iniciarLembretesCalendario(io);
 // Ambiente de TESTES (AMBIENTE_TESTE=1): não gasta IA nem dispara alarmes; o resto é só leitura.

@@ -14,7 +14,7 @@ export function criarRotasPresenca({ auth = authMiddleware, servico = servicoSit
     };
     const avisar = (req, usuarioId, ef) => {
         avisarEscritorio();
-        req.app?.get?.("io")?.to(`empresa_${req.user.empresa_id}`).emit("situacao_changed", { usuario_id: Number(usuarioId), situacao: ef.situacao, ate: ef.ate });
+        req.app?.get?.("io")?.to(`empresa_${req.user.empresa_id}`).emit("situacao_changed", { usuario_id: Number(usuarioId), situacao: ef.situacao, ate: ef.ate, recado: ef.recado ?? null, responder: Boolean(ef.responder) });
     };
 
     router.get("/situacoes", async (req, res) => {
@@ -27,7 +27,10 @@ export function criarRotasPresenca({ auth = authMiddleware, servico = servicoSit
     router.put("/situacao", async (req, res) => {
         try {
             const situacao = req.body?.situacao === null ? null : String(req.body?.situacao || "");
-            const ef = await servico.definir(req.user.empresa_id, req.user.id, situacao, req.body?.minutos);
+            const ef = await servico.definir(req.user.empresa_id, req.user.id, situacao, req.body?.minutos, {
+                recado: typeof req.body?.recado === "string" ? req.body.recado : null,
+                responder: req.body?.responder === true,
+            });
             avisar(req, req.user.id, ef);
             res.json(ef);
         } catch (e) { falha(res, e, "Não foi possível mudar a situação."); }
