@@ -92,6 +92,13 @@ export function limparDia(b = {}) {
     return { pessoaId, data: b.data, tipo: b.tipo, entrada, saida, nota };
 }
 
+/** Mínimo por dia da semana (0=domingo ... 6=sábado): 7 posições, número ou nulo. Sem nenhum valor, não guarda. */
+const limparPorDia = (v) => {
+    if (!Array.isArray(v)) return undefined;
+    const l = Array.from({ length: 7 }, (_, i) => { const n = v[i]; return Number.isInteger(n) && n >= 0 && n <= 50 ? n : null; });
+    return l.some((x) => x !== null) ? l : undefined;
+};
+
 const inteiro = (v, min, max, padrao) => { const n = Number(v); return Number.isInteger(n) && n >= min && n <= max ? n : padrao; };
 
 export const REGRAS_PADRAO = {
@@ -113,8 +120,8 @@ export function limparRegras(b = {}) {
         jornadaMin: inteiro(b.jornadaMin, 60, 720, p.jornadaMin),
         diasTrabalhoSemana: inteiro(b.diasTrabalhoSemana, 1, 7, p.diasTrabalhoSemana),
         maxDiasSeguidos: inteiro(b.maxDiasSeguidos, 1, 14, p.maxDiasSeguidos),
-        noc: { inicio, fim: fim > inicio ? fim : p.noc.fim, minimo: min(b.noc?.minimo, p.noc.minimo) },
-        rua: { minimo: min(b.rua?.minimo, p.rua.minimo) },
+        noc: { inicio, fim: fim > inicio ? fim : p.noc.fim, minimo: min(b.noc?.minimo, p.noc.minimo), ...(limparPorDia(b.noc?.porDia) ? { porDia: limparPorDia(b.noc.porDia) } : {}) },
+        rua: { minimo: min(b.rua?.minimo, p.rua.minimo), ...(limparPorDia(b.rua?.porDia) ? { porDia: limparPorDia(b.rua.porDia) } : {}) },
         conferirHorarios: b.conferirHorarios === true,
     };
 }

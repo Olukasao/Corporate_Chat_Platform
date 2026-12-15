@@ -85,3 +85,10 @@ test("equipe só vale para técnico de rua", () => {
     assert.equal(limparPessoa({ nome: "Ana", grupo: "noc", equipe: "instalacao" }).equipe, null);
     assert.equal(limparPessoa({ nome: "Ana", grupo: "rua", equipe: "x" }).equipe, null);
 });
+
+test("regras: mínimo por dia da semana é opcional e validado", () => {
+    assert.equal(limparRegras({}).rua.porDia, undefined);
+    assert.deepEqual(limparRegras({ rua: { porDia: [0, 5, "x", null, 3, 99, 2] } }).rua.porDia, [0, 5, null, null, 3, null, 2]);
+    assert.equal(limparRegras({ rua: { porDia: [null, null] } }).rua.porDia, undefined);
+    assert.deepEqual(limparRegras({}), REGRAS_PADRAO);
+});
