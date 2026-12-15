@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { consultarContratosUra } from "./sgpCustomerService.js";
 import { listarIncidentesAtivos, equipamentosDaPonEmCache, equipamentoAfetado } from "./oltCloudService.js";
-import { limiteSinal, listarTodosEquipamentos } from "./oltInsightsService.js";
+import { limiteSinal, listarTodosEquipamentos, oltsSemColeta } from "./oltInsightsService.js";
 import { faixaDoSinal } from "./oltSaudeService.js";
 import { bairroBonito, estadoDoEquipamento, lerCoordenada, listarCtos } from "./oltBairrosService.js";
 
@@ -185,7 +185,10 @@ export const montarPontos = (equipamentos, cache, dbm) => {
         const rx = online && Number.isFinite(e.rxOnu) && e.rxOnu > -90 && e.rxOnu < 0 ? Math.round(e.rxOnu * 10) / 10 : null;
         const pon = `${e.olt || "OLT não informada"}|${e.slot ?? "?"}/${e.pon ?? "?"}`;
         const bairro = String(v[2] ?? "").trim();
-        pontos.push([v[0], v[1], ESTADOS.indexOf(estado), c, String(e.idOlt ?? ""), rx, indice(pons, mapaPons, pon), bairro ? indice(bairros, mapaBairros, bairro) : -1]);
+        const ponto = [v[0], v[1], ESTADOS.indexOf(estado), c, String(e.idOlt ?? ""), rx, indice(pons, mapaPons, pon), bairro ? indice(bairros, mapaBairros, bairro) : -1];
+        // Sem leitura: leva a data da última leitura que a OLT Cloud tem (ou null se nunca leu).
+        if (estado === "sem_leitura") ponto.push(e.sinalEm ? String(e.sinalEm) : null);
+        pontos.push(ponto);
     }
     return { pontos, contagem, clientes: porContrato.size, semLocal, pons, bairros };
 };
@@ -204,6 +207,7 @@ export const obterMapaRede = async ({ dbm } = {}) => {
         ctos,
         ligacoes,
         localizacao: { ...progresso, conhecidos: carregar().size },
+        semColeta: oltsSemColeta(equipamentos),
     };
 };
 

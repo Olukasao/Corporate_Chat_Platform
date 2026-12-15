@@ -89,3 +89,41 @@ test("normalizou? fim preenchido ou sem ninguém afetado; ignorado e ainda abert
     assert.equal(desfechoDoIncidente({ ...base, fim: "2026-11-17T14:30:00Z", ignorado: true }, AGORA), null);
     assert.equal(desfechoDoIncidente(null, AGORA), null);
 });
+
+import { dataDaOlt, equipamentoResumo, oltsSemColeta, sinalRecente } from "../src/services/oltInsightsService.js";
+
+test("data da OLT Cloud (horário de Brasília) e leitura de sinal recente ou velha", () => {
+    assert.equal(dataDaOlt("2026-12-01 14:06:22"), "2026-12-01T17:06:22.000Z");
+    assert.equal(dataDaOlt(""), null);
+    assert.equal(dataDaOlt(null), null);
+    const agora = Date.parse("2026-12-15T19:00:00Z");
+    assert.equal(sinalRecente("2026-12-15T10:00:00.000Z", agora), true);
+    assert.equal(sinalRecente("2026-12-14T08:00:00.000Z", agora), true); // 35 h
+    assert.equal(sinalRecente("2026-12-08T05:00:00.000Z", agora), false);
+    assert.equal(sinalRecente(null, agora), false);
+});
+
+test("equipamento com sinal de dias atrás (ou nunca lido) fica sem leitura", () => {
+    const agora = Date.parse("2026-12-15T19:00:00Z");
+    const base = { id: 1, external_client_contract_id: "10", status: "Online", olt: "X", device_rx: -20, olt_rx: -22 };
+    const novo = equipamentoResumo({ ...base, last_signal_update: "2026-12-15 09:00:00" }, agora);
+    assert.equal(novo.rxOnu, -20);
+    assert.equal(novo.sinalEm, "2026-12-15T12:00:00.000Z");
+    const velho = equipamentoResumo({ ...base, last_signal_update: "2026-12-08 02:47:52" }, agora);
+    assert.equal(velho.rxOnu, null);
+    assert.equal(velho.rxOlt, null);
+    assert.equal(velho.sinalEm, "2026-12-08T05:47:52.000Z");
+    const nunca = equipamentoResumo({ ...base, device_rx: 0, olt_rx: 0, last_signal_update: null }, agora);
+    assert.equal(nunca.rxOnu, null);
+    assert.equal(nunca.sinalEm, null);
+});
+
+test("OLT sem coleta de sinal: mais da metade dos online sem leitura", () => {
+    const eq = (olt, n, comSinal, sinalEm) => Array.from({ length: n }, (_, i) => ({ olt, status: "Online", rxOnu: i < comSinal ? -20 : null, rxOlt: null, sinalEm: i < comSinal ? "2026-12-15T12:00:00.000Z" : sinalEm }));
+    const lista = [...eq("BOA", 30, 29, null), ...eq("PARADA", 40, 5, "2026-12-01T17:06:22.000Z"), ...eq("PEQUENA", 5, 0, null), ...eq("NUNCA", 20, 0, null), ...eq("DISCO", 20, 0, undefined), { olt: "PARADA", status: "Offline", rxOnu: null, rxOlt: null, sinalEm: null }];
+    const r = oltsSemColeta(lista);
+    assert.equal(r.length, 3);
+    assert.equal(r.find((o) => o.olt === "NUNCA").nuncaLidos, 20);
+    assert.equal(r.find((o) => o.olt === "DISCO").nuncaLidos, 0);
+    assert.deepEqual(r.find((o) => o.olt === "PARADA"), { olt: "PARADA", online: 40, comSinal: 5, semSinal: 35, nuncaLidos: 0, leituraTipica: "2026-12-01T17:06:22.000Z" });
+});

@@ -1,7 +1,7 @@
 // Saúde do sinal da base (painel) e ficha da ONU com histórico de 30 dias, em cima da OLT Cloud (SOMENTE LEITURA).
 // Nada aqui devolve senha, login PPPoE ou endereço: só contrato, série, OLT/PON, sinal e horários.
 import { get, texto, numero } from "./oltCloudService.js";
-import { limiteSinal, listarTodosEquipamentos, lerDataOlt } from "./oltInsightsService.js";
+import { limiteSinal, listarTodosEquipamentos, lerDataOlt, oltsSemColeta } from "./oltInsightsService.js";
 
 /** Acima disso o sinal está forte demais (risco de saturar o receptor da ONU). */
 export const LIMITE_ALTO_DBM = -8;
@@ -70,7 +70,7 @@ export const resumirBase = (equipamentos, dbm) => {
 export const obterSaudeBase = async ({ dbm } = {}) => {
     const limite = limiteSinal(dbm);
     const { lidoEm, equipamentos } = await listarTodosEquipamentos();
-    return { atualizadoEm: lidoEm, limite, limiteAlto: LIMITE_ALTO_DBM, ...resumirBase(equipamentos, limite) };
+    return { atualizadoEm: lidoEm, limite, limiteAlto: LIMITE_ALTO_DBM, ...resumirBase(equipamentos, limite), semColeta: oltsSemColeta(equipamentos) };
 };
 
 /** Busca por série ou contrato na lista em cache (até 20 resultados). */

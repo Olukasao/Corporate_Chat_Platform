@@ -27,7 +27,22 @@ export const limiteSinal = (valor) => {
 };
 const leituraValida = (v) => Number.isFinite(v) && v > SEM_LEITURA;
 
-const equipamentoResumo = (e) => ({
+// A OLT Cloud lê o sinal uma vez por dia. Leitura com mais de 36 h (uma coleta perdida, com folga) é de antes e não vale como atual.
+export const SINAL_VELHO_MS = 36 * HORA;
+/** Data da OLT Cloud (horário de Brasília) para ISO; vazia ou estranha = null. Puro, para teste. */
+export const dataDaOlt = (v) => { const ms = lerDataOlt(v); return ms === null ? null : new Date(ms).toISOString(); };
+/** A leitura de sinal ainda vale? Puro, para teste. */
+export const sinalRecente = (sinalEm, agora = Date.now()) => !!sinalEm && agora - Date.parse(sinalEm) <= SINAL_VELHO_MS;
+
+/** Resumo do equipamento. Sinal velho (ou nunca lido) vira null: quem usa vê "sem leitura" em vez de um número de dias atrás. */
+const equipamentoResumo = (e, agora = Date.now()) => {
+    const sinalEm = dataDaOlt(texto(e, ["last_signal_update"]));
+    const vale = sinalRecente(sinalEm, agora);
+    return { ...resumoBruto(e), rxOnu: vale ? numero(e, "device_rx") : null, rxOlt: vale ? numero(e, "olt_rx") : null, sinalEm };
+};
+export { equipamentoResumo };
+
+const resumoBruto = (e) => ({
     idOlt: texto(e, ["id"]),
     contrato: texto(e, ["external_client_contract_id"]),
     serie: texto(e, ["serial_number"]),
@@ -71,7 +86,7 @@ const gravarEquipamentosNoDisco = (valor) => {
 const lerEquipamentosDaOlt = () => {
     cacheEquipamentos.pendente ??= (async () => {
         const brutos = await todasAsPaginas("/api/v2/ftth/equipment/list", {}, ["data", "equipment", "items", "results"], 1000);
-        const valor = { lidoEm: new Date().toISOString(), equipamentos: brutos.map(equipamentoResumo) };
+        const valor = { lidoEm: new Date().toISOString(), equipamentos: brutos.map((e) => equipamentoResumo(e)) };
         cacheEquipamentos = { ate: Date.now() + TTL_EQUIPAMENTOS_MS, valor, pendente: null };
         gravarEquipamentosNoDisco(valor);
         return valor;
@@ -99,6 +114,28 @@ export const listarTodosEquipamentos = async ({ forcar = false } = {}) => {
 };
 
 const chaveDaPon = (e) => `${e.olt}|${e.slot}|${e.pon}`;
+
+/**
+ * OLTs em que a OLT Cloud parou de ler o sinal: mais da metade dos clientes online sem leitura recente.
+ * Devolve quantos estão sem leitura, quantos nunca foram lidos e a data em que a maioria foi lida. Puro, para teste.
+ */
+export const oltsSemColeta = (equipamentos, { minimoOnline = 20 } = {}) => {
+    const porOlt = new Map();
+    for (const e of equipamentos) {
+        const nome = e.olt || "OLT não informada";
+        const o = porOlt.get(nome) ?? porOlt.set(nome, { olt: nome, online: 0, comSinal: 0, datas: [], nunca: 0 }).get(nome);
+        if (String(e.status ?? "").trim().toLowerCase() !== "online") continue;
+        o.online += 1;
+        if (e.sinalEm) o.datas.push(e.sinalEm);
+        else if (e.sinalEm === null) o.nunca += 1; // leitura antiga do disco (sem o campo) não conta como "nunca lido"
+        if ((leituraValida(e.rxOnu) && e.rxOnu < 0) || (leituraValida(e.rxOlt) && e.rxOlt < 0)) o.comSinal += 1;
+    }
+    return [...porOlt.values()]
+        .filter((o) => o.online >= minimoOnline && o.comSinal / o.online < 0.5)
+        // Data em que a maioria foi lida pela última vez (mediana): uma ou outra ONU lida hoje não muda o quadro.
+        .map(({ datas, nunca, ...o }) => ({ ...o, semSinal: o.online - o.comSinal, nuncaLidos: nunca, leituraTipica: datas.length ? datas.sort()[Math.floor(datas.length / 2)] : null }))
+        .sort((a, b) => b.semSinal - a.semSinal);
+};
 
 /**
  * Clientes online com sinal pior que o limite (RX da ONU, ou RX da OLT 3 dB pior que o limite), agrupados por PON.
