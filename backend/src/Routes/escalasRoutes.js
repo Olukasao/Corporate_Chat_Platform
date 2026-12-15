@@ -7,7 +7,9 @@ import db from "../db/db.js";
 import authMiddleware from "../middlewares/middleware.js";
 import { AUDIT_TYPES, registrarAuditoria } from "../services/auditService.js";
 import { criarLimitador } from "../services/assistenteIa.js";
-import { EDICAO_PADRAO, REGRAS_PADRAO, escalasHabilitado, limparDia, limparEdicao, limparExtra, limparPessoa, limparRegras, mesValido, podeEditarEscala } from "../services/escalasLogica.js";
+import { EDICAO_PADRAO, REGRAS_PADRAO, escalasHabilitado, limparDia, limparEdicao, limparExtra, limparPadrao, limparPessoa, limparRegras, mesValido, podeEditarEscala } from "../services/escalasLogica.js";
+
+const lerPadrao = (v) => { try { const o = typeof v === "string" ? JSON.parse(v) : v; const l = limparPadrao(o); return l && !l.erro ? l : null; } catch { return null; } };
 
 const router = Router();
 router.use((_req, res, next) => (escalasHabilitado() ? next() : res.status(404).json({ error: "Não encontrado." })), authMiddleware);
@@ -66,7 +68,8 @@ router.get("/status", rota(async (req, res) => {
 router.get("/", rota(async (req, res) => {
     const mes = String(req.query.mes || "");
     if (!mesValido(mes)) falha(400, "Mês inválido (use AAAA-MM).");
-    const [pessoas] = await db.query("SELECT id, nome, grupo, usuario_id AS usuarioId, entrada, saida, ordem FROM escala_pessoas WHERE empresa_id = ? AND ativo = 1 ORDER BY grupo, ordem, nome", [emp(req)]);
+    const [pessoas] = await db.query("SELECT id, nome, grupo, usuario_id AS usuarioId, entrada, saida, ordem, padrao, equipe FROM escala_pessoas WHERE empresa_id = ? AND ativo = 1 ORDER BY grupo, ordem, nome", [emp(req)]);
+    for (const x of pessoas) x.padrao = lerPadrao(x.padrao);
     // Do último dia da semana anterior ao fim da seguinte: a conferência de folgas e de dias seguidos enxerga a virada do mês.
     const [dias] = await db.query(
         `SELECT pessoa_id AS pessoaId, DATE_FORMAT(data, '%Y-%m-%d') AS data, tipo, entrada, saida, nota
@@ -94,7 +97,7 @@ router.post("/pessoas", editor, rota(async (req, res) => {
     if (p.erro) falha(400, p.erro);
     const [dup] = await db.query("SELECT id FROM escala_pessoas WHERE empresa_id = ? AND ativo = 1 AND LOWER(nome) = LOWER(?) AND grupo = ?", [emp(req), p.nome, p.grupo]);
     if (dup.length) falha(409, "Essa pessoa já está na escala.");
-    const [r] = await db.query("INSERT INTO escala_pessoas (empresa_id, nome, grupo, entrada, saida, ordem) VALUES (?,?,?,?,?, (SELECT COALESCE(MAX(o.ordem),0)+1 FROM (SELECT ordem FROM escala_pessoas WHERE empresa_id = ?) o))", [emp(req), p.nome, p.grupo, p.entrada, p.saida, emp(req)]);
+    const [r] = await db.query("INSERT INTO escala_pessoas (empresa_id, nome, grupo, entrada, saida, padrao, equipe, ordem) VALUES (?,?,?,?,?,?,?, (SELECT COALESCE(MAX(o.ordem),0)+1 FROM (SELECT ordem FROM escala_pessoas WHERE empresa_id = ?) o))", [emp(req), p.nome, p.grupo, p.entrada, p.saida, p.padrao ? JSON.stringify(p.padrao) : null, p.equipe, emp(req)]);
     await auditar(req, "ESCALA_PESSOA_ADICIONADA", String(r.insertId), { detalhes: p });
     res.status(201).json({ id: r.insertId, ...p });
 }));
@@ -103,7 +106,7 @@ router.put("/pessoas/:id", editor, rota(async (req, res) => {
     const id = Number(req.params.id);
     const p = limparPessoa(req.body);
     if (p.erro) falha(400, p.erro);
-    const [r] = await db.query("UPDATE escala_pessoas SET nome = ?, grupo = ?, entrada = ?, saida = ? WHERE id = ? AND empresa_id = ? AND ativo = 1", [p.nome, p.grupo, p.entrada, p.saida, id, emp(req)]);
+    const [r] = await db.query("UPDATE escala_pessoas SET nome = ?, grupo = ?, entrada = ?, saida = ?, padrao = ?, equipe = ? WHERE id = ? AND empresa_id = ? AND ativo = 1", [p.nome, p.grupo, p.entrada, p.saida, p.padrao ? JSON.stringify(p.padrao) : null, p.equipe, id, emp(req)]);
     if (!r.affectedRows) falha(404, "Pessoa não encontrada.");
     await auditar(req, "ESCALA_PESSOA_EDITADA", String(id), { detalhes: p });
     res.json({ id, ...p });

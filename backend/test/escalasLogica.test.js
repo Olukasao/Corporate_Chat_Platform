@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { REGRAS_PADRAO, escalasHabilitado, limparDia, limparEdicao, limparExtra, limparPessoa, limparRegras, mesValido, podeEditarEscala } from "../src/services/escalasLogica.js";
+import { limparPadrao, REGRAS_PADRAO, escalasHabilitado, limparDia, limparEdicao, limparExtra, limparPessoa, limparRegras, mesValido, podeEditarEscala } from "../src/services/escalasLogica.js";
 
 test("chave desligada por padrão e só 'true' liga", () => {
     assert.equal(escalasHabilitado({}), false);
@@ -34,7 +34,7 @@ test("hora extra: minutos, data, destino e motivo", () => {
 });
 
 test("pessoa: nome, grupo e horário são conferidos", () => {
-    assert.deepEqual(limparPessoa({ nome: "  Ana   Lima ", grupo: "noc", entrada: "10:00", saida: "19:00" }), { nome: "Ana Lima", grupo: "noc", entrada: "10:00", saida: "19:00" });
+    assert.deepEqual(limparPessoa({ nome: "  Ana   Lima ", grupo: "noc", entrada: "10:00", saida: "19:00" }), { nome: "Ana Lima", grupo: "noc", entrada: "10:00", saida: "19:00", padrao: null, equipe: null });
     assert.ok(limparPessoa({ nome: "A", grupo: "noc" }).erro);
     assert.ok(limparPessoa({ nome: "Ana", grupo: "outro" }).erro);
     assert.ok(limparPessoa({ nome: "Ana", grupo: "rua", entrada: "25:00" }).erro);
@@ -61,4 +61,27 @@ test("regras: o que vem errado volta ao padrão", () => {
     assert.equal(r.noc.minimo.sab, 1);
     assert.equal(mesValido("2026-12"), true);
     assert.equal(mesValido("2026-13"), false);
+});
+
+test("modelo semanal: valida rodízio, dias e data", () => {
+    assert.equal(limparPadrao(null), null);
+    assert.deepEqual(limparPadrao({ inicio: "2026-12-14", semanas: [[1, 1, 0], [6, 2]] }), { inicio: "2026-12-14", semanas: [[0, 1], [2, 6]] });
+    assert.ok(limparPadrao({ inicio: "2026-12-14", semanas: [] }).erro);
+    assert.ok(limparPadrao({ inicio: "2026-12-14", semanas: [[], [], [], [], []] }).erro);
+    assert.ok(limparPadrao({ inicio: "xx", semanas: [[1]] }).erro);
+    assert.ok(limparPadrao({ inicio: "2026-12-14", semanas: [[0, 1, 2, 3, 4, 5, 6]] }).erro);
+    assert.deepEqual(limparPessoa({ nome: "Ana", grupo: "noc", padrao: JSON.stringify({ inicio: "2026-12-14", semanas: [[1]] }) }).padrao, { inicio: "2026-12-14", semanas: [[1]] });
+    assert.ok(limparPessoa({ nome: "Ana", grupo: "noc", padrao: { inicio: "2026-12-14", semanas: "x" } }).erro);
+});
+
+test("regras: conferirHorarios é opcional e começa desligado", () => {
+    assert.equal(limparRegras({}).conferirHorarios, false);
+    assert.equal(limparRegras({ conferirHorarios: true }).conferirHorarios, true);
+    assert.equal(limparRegras({ conferirHorarios: "sim" }).conferirHorarios, false);
+});
+
+test("equipe só vale para técnico de rua", () => {
+    assert.equal(limparPessoa({ nome: "Ana", grupo: "rua", equipe: "instalacao" }).equipe, "instalacao");
+    assert.equal(limparPessoa({ nome: "Ana", grupo: "noc", equipe: "instalacao" }).equipe, null);
+    assert.equal(limparPessoa({ nome: "Ana", grupo: "rua", equipe: "x" }).equipe, null);
 });

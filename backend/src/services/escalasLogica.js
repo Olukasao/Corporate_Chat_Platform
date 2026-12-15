@@ -2,6 +2,7 @@
 export const escalasHabilitado = (env = process.env) => String(env.WORKSCAPE_ESCALAS_ENABLED || "").trim().toLowerCase() === "true";
 
 export const GRUPOS = ["noc", "rua"];
+export const EQUIPES = ["manutencao", "instalacao"]; // só para técnicos de rua
 export const TIPOS_DIA = ["trabalho", "folga", "ferias", "atestado", "banco"]; // "banco" = folga que compensa banco de horas
 export const DESTINOS_EXTRA = ["pagar", "banco"];
 
@@ -51,7 +52,28 @@ export function limparPessoa(b = {}) {
     if (!GRUPOS.includes(b.grupo)) return { erro: "Grupo inválido (noc ou rua)." };
     const entrada = b.entrada ?? "08:00", saida = b.saida ?? "17:00";
     if (!horaValida(entrada) || !horaValida(saida)) return { erro: "Horário inválido (use HH:MM)." };
-    return { nome, grupo: b.grupo, entrada, saida };
+    const padrao = limparPadrao(b.padrao);
+    if (padrao?.erro) return { erro: padrao.erro };
+    const equipe = b.grupo === "rua" && EQUIPES.includes(b.equipe) ? b.equipe : null;
+    return { nome, grupo: b.grupo, entrada, saida, padrao, equipe };
+}
+
+/** Modelo semanal: { inicio: segunda-feira âncora, semanas: [[dias de folga 0=dom..6=sab], ...] } (1 a 4 semanas em rodízio). Vazio/nulo = sem modelo. */
+export function limparPadrao(b) {
+    if (b === null || b === undefined || b === "") return null;
+    let o = b;
+    if (typeof b === "string") { try { o = JSON.parse(b); } catch { return { erro: "Modelo semanal inválido." }; } }
+    if (!o || typeof o !== "object" || !Array.isArray(o.semanas)) return { erro: "Modelo semanal inválido." };
+    if (o.semanas.length < 1 || o.semanas.length > 4) return { erro: "O rodízio vai de 1 a 4 semanas." };
+    if (!dataValida(o.inicio)) return { erro: "Data de início do modelo inválida." };
+    const semanas = [];
+    for (const s of o.semanas) {
+        if (!Array.isArray(s)) return { erro: "Modelo semanal inválido." };
+        const dias = [...new Set(s.map(Number))].filter((n) => Number.isInteger(n) && n >= 0 && n <= 6).sort((a, c) => a - c);
+        if (dias.length > 6) return { erro: "Cada semana precisa de pelo menos 1 dia de trabalho." };
+        semanas.push(dias);
+    }
+    return { inicio: o.inicio, semanas };
 }
 
 /** Um dia da escala: tipo "limpar" (ou nulo) remove a marcação. */
@@ -78,6 +100,7 @@ export const REGRAS_PADRAO = {
     maxDiasSeguidos: 6,
     noc: { inicio: "08:00", fim: "22:00", minimo: { util: 1, sab: 1, dom: 1 } },
     rua: { minimo: { util: 3, sab: 1, dom: 0 } },
+    conferirHorarios: false, // conferir se o NOC cobre a janela de horas (secundário; o foco é o dia da semana)
 };
 
 /** Regras do corpo -> regras completas; o que vier errado volta ao padrão. */
@@ -92,5 +115,6 @@ export function limparRegras(b = {}) {
         maxDiasSeguidos: inteiro(b.maxDiasSeguidos, 1, 14, p.maxDiasSeguidos),
         noc: { inicio, fim: fim > inicio ? fim : p.noc.fim, minimo: min(b.noc?.minimo, p.noc.minimo) },
         rua: { minimo: min(b.rua?.minimo, p.rua.minimo) },
+        conferirHorarios: b.conferirHorarios === true,
     };
 }
