@@ -2,14 +2,36 @@
 export const escalasHabilitado = (env = process.env) => String(env.WORKSCAPE_ESCALAS_ENABLED || "").trim().toLowerCase() === "true";
 
 export const GRUPOS = ["noc", "rua"];
-export const TIPOS_DIA = ["trabalho", "folga", "ferias", "atestado"];
+export const TIPOS_DIA = ["trabalho", "folga", "ferias", "atestado", "banco"]; // "banco" = folga que compensa banco de horas
+export const DESTINOS_EXTRA = ["pagar", "banco"];
 
-/** Quem pode montar a escala: administrador ou ids em WORKSCAPE_ESCALAS_EDITORES (ex.: "3,12"). Todos podem ver. */
-export function podeEditarEscala(user, env = process.env) {
+export const EDICAO_PADRAO = { modo: "todos", ids: [] };
+
+/** Quem pode montar a escala. Modo "todos" (padrão por enquanto): qualquer pessoa da empresa. Modo "lista": admin, ids escolhidos no painel ou em WORKSCAPE_ESCALAS_EDITORES. Todos podem ver. */
+export function podeEditarEscala(user, edicao = EDICAO_PADRAO, env = process.env) {
     if (!user) return false;
     if (user.perfil === "admin") return true;
-    const lista = String(env.WORKSCAPE_ESCALAS_EDITORES || "").split(",").map((x) => Number(x.trim())).filter(Boolean);
-    return lista.includes(Number(user.id));
+    if ((edicao?.modo ?? "todos") === "todos") return true;
+    const doEnv = String(env.WORKSCAPE_ESCALAS_EDITORES || "").split(",").map((x) => Number(x.trim())).filter(Boolean);
+    return [...(edicao?.ids ?? []), ...doEnv].map(Number).includes(Number(user.id));
+}
+
+/** Permissões do painel de administração -> { modo, ids } limpo. */
+export function limparEdicao(b = {}) {
+    const ids = Array.isArray(b.ids) ? [...new Set(b.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0 && n < 2 ** 31))].slice(0, 200) : [];
+    return { modo: b.modo === "lista" ? "lista" : "todos", ids };
+}
+
+/** Hora extra lançada: minutos (1 a 12 h), data, destino (pagar ou banco de horas) e motivo. */
+export function limparExtra(b = {}) {
+    const pessoaId = Number(b.pessoaId);
+    if (!Number.isInteger(pessoaId) || pessoaId <= 0) return { erro: "Pessoa inválida." };
+    if (!dataValida(b.data)) return { erro: "Data inválida." };
+    const minutos = Number(b.minutos);
+    if (!Number.isInteger(minutos) || minutos < 1 || minutos > 720) return { erro: "Informe de 1 minuto a 12 horas." };
+    if (!DESTINOS_EXTRA.includes(b.destino)) return { erro: "Escolha se a hora extra será paga ou vai para o banco de horas." };
+    const motivo = String(b.motivo ?? "").replace(/\s+/g, " ").trim().slice(0, 200) || null;
+    return { pessoaId, data: b.data, minutos, destino: b.destino, motivo };
 }
 
 export const horaValida = (v) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
@@ -51,6 +73,7 @@ export function limparDia(b = {}) {
 const inteiro = (v, min, max, padrao) => { const n = Number(v); return Number.isInteger(n) && n >= min && n <= max ? n : padrao; };
 
 export const REGRAS_PADRAO = {
+    jornadaMin: 480,
     diasTrabalhoSemana: 5,
     maxDiasSeguidos: 6,
     noc: { inicio: "08:00", fim: "22:00", minimo: { util: 1, sab: 1, dom: 1 } },
@@ -64,6 +87,7 @@ export function limparRegras(b = {}) {
     const inicio = horaValida(b.noc?.inicio) ? b.noc.inicio : p.noc.inicio;
     const fim = horaValida(b.noc?.fim) ? b.noc.fim : p.noc.fim;
     return {
+        jornadaMin: inteiro(b.jornadaMin, 60, 720, p.jornadaMin),
         diasTrabalhoSemana: inteiro(b.diasTrabalhoSemana, 1, 7, p.diasTrabalhoSemana),
         maxDiasSeguidos: inteiro(b.maxDiasSeguidos, 1, 14, p.maxDiasSeguidos),
         noc: { inicio, fim: fim > inicio ? fim : p.noc.fim, minimo: min(b.noc?.minimo, p.noc.minimo) },

@@ -12,6 +12,7 @@ Quem trabalha e quem folga: NOC (cada um com seu horário) e técnicos de rua. E
 | Motor (gerar, conferir, sugerir) e tela | Workspace: `src/modules/agenda/escalas/` |
 
 - Chave `WORKSCAPE_ESCALAS_ENABLED` (padrão desligada): desligada, toda rota responde 404 e a aba não aparece. O servidor nunca cria tabela sozinho.
-- Todos da empresa veem. Edita: perfil `admin` ou ids em `WORKSCAPE_ESCALAS_EDITORES` (ex.: `3,12`).
+- Todos da empresa veem. **Por enquanto todos editam** (modo "todos", padrão). O administrador pode, no botão "Permissões" da aba, trocar para "só as pessoas escolhidas" (admin sempre edita; ids também podem vir de `WORKSCAPE_ESCALAS_EDITORES`). As permissões ficam dentro de `escala_regras.config` (campo `edicao`).
+- **Horas extras:** tabela `escala_extras` (migração `20261215b`), por pessoa e dia, destino "pagar" ou "banco de horas", com motivo e quem lançou; apagar guarda quem apagou. Folga do tipo `banco` abate uma jornada (`jornadaMin`, 8 h por padrão) do saldo do banco de horas.
 - Regras (dias de trabalho por semana, máximo de dias seguidos, mínimo por dia e janela do NOC) ficam em `escala_regras`, editáveis na tela. Os limites legais do 5x2 devem ser confirmados pelo dono com contabilidade/jurídico.
 - Ativar na produção (só com OK do dono): backup do banco, aplicar a migração, ligar a chave em `ecosystem.config.cjs`, `pm2 restart ecosystem.config.cjs --only chat-interno --update-env`, publicar o Workspace.
