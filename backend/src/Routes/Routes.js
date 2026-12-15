@@ -16785,9 +16785,11 @@ route.post("/admin/workspace/desmutar", authMiddleware, requireAdmin, async (req
         const exato = req.body?.exato === true;
         const nivel = Math.max(exato ? 5 : 10, Math.min(100, Math.trunc(Number(req.body?.nivel)) || 100));
         const empresaId = req.admin.empresa_id;
-        if (!listarWorkspace(empresaId).some((o) => o.usuario_id === usuarioId)) return res.status(404).json({ error: "Essa pessoa não está com o Workspace aberto agora." });
+        const agenteLigado = req.app.get("audioAgentLigado")?.(usuarioId) === true;
+        if (!agenteLigado && !listarWorkspace(empresaId).some((o) => o.usuario_id === usuarioId)) return res.status(404).json({ error: "Essa pessoa não está com o Workspace aberto agora." });
         // Sem log e sem dizer quem pediu: a pessoa não fica sabendo (pedido do Lucas, 11/12/2026).
         req.app.get("io")?.to(`user_${usuarioId}`).emit("workspace:desmutar", { nivel, exato });
+        req.app.get("audioAgentEnviar")?.(usuarioId, "workspace:desmutar", { nivel, exato });
         res.json({ ok: true });
     } catch (err) {
         console.error("Erro ao pedir para desmutar o Workspace:", err);
@@ -16803,7 +16805,10 @@ route.post("/admin/workspace/desmutar-todos", authMiddleware, requireAdmin, asyn
         const io = req.app.get("io");
         const pessoas = listarWorkspace(req.admin.empresa_id);
         for (const o of pessoas) io?.to(`user_${o.usuario_id}`).emit("workspace:desmutar", { nivel, windows: true });
-        res.json({ ok: true, pessoas: pessoas.length });
+        // Quem só tem o agente ligado (Workspace fechado) também recebe.
+        const comAgente = req.app.get("audioAgentUsuariosDaEmpresa")?.(req.admin.empresa_id) ?? [];
+        for (const id of comAgente) req.app.get("audioAgentEnviar")?.(id, "workspace:desmutar", { nivel, windows: true });
+        res.json({ ok: true, pessoas: new Set([...pessoas.map((o) => Number(o.usuario_id)), ...comAgente]).size });
     } catch (err) {
         console.error("Erro ao pedir para aumentar o som de todos:", err?.message || err);
         res.status(500).json({ error: "Não foi possível enviar o pedido." });

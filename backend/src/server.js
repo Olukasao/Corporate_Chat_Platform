@@ -485,6 +485,15 @@ const obterSocketsDoAudioAgent = (usuarioId) => Array.from(audioAgentsPorUsuario
     .filter((socketId) => io.sockets.sockets.has(socketId));
 // Painel do Admin (Usando o aplicativo agora): mostra se a pessoa tem o Microsip Audio Agent ligado.
 app.set('audioAgentLigado', (usuarioId) => obterSocketsDoAudioAgent(usuarioId).length > 0);
+// Pedidos de volume do Admin chegam também ao agente de áudio (programa à parte, que o Workspace não alcança), mesmo com o Workspace fechado.
+app.set('audioAgentEnviar', (usuarioId, evento, payload) => { for (const id of obterSocketsDoAudioAgent(usuarioId)) io.to(id).emit(evento, payload); });
+app.set('audioAgentUsuariosDaEmpresa', (empresaId) => {
+    const ids = [];
+    for (const [usuarioId, conjunto] of audioAgentsPorUsuario) {
+        if (Array.from(conjunto).some((sid) => String(io.sockets.sockets.get(sid)?.data?.audioAgentEmpresaId) === String(empresaId))) ids.push(Number(usuarioId));
+    }
+    return ids;
+});
 /** Para onde mandar um efeito sonoro: o agente, se estiver ligado (toca com o Workspace aberto ou fechado, sem tocar duas vezes); senão, o Workspace. */
 const obterSocketsDoSom = (usuarioId) => {
     const agentes = obterSocketsDoAudioAgent(usuarioId);
