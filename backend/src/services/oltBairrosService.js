@@ -62,7 +62,18 @@ export const listarCtos = async () => {
     if (cacheCtos.valor && Date.now() < cacheCtos.ate) return cacheCtos.valor;
     cacheCtos.pendente ??= (async () => {
         const brutos = await todasAsPaginas("/api/v2/box/list", {}, ["results", "data"], 1000);
-        const valor = brutos.map((b) => ({ c: lerCoordenada(b.coordinates), portas: Number(b.ports) || null })).filter((b) => b.c).map((b) => ({ lat: b.c[0], lng: b.c[1], portas: b.portas }));
+        const valor = brutos.map((b) => {
+            const ocupacao = Array.isArray(b.occupation) ? b.occupation : [];
+            const ocupadas = ocupacao.filter((o) => String(o?.status ?? "").toLowerCase() === "ocupada");
+            return {
+                c: lerCoordenada(b.coordinates),
+                portas: Number(b.ports) || null,
+                nome: String(b.name ?? "").trim().slice(0, 40),
+                projetada: String(b.status ?? "").toLowerCase() === "projetada",
+                ocupadas: ocupadas.length,
+                contratos: ocupadas.map((o) => String(o?.external_client_contract_id ?? "").trim()).filter((x) => /^\d+$/.test(x)),
+            };
+        }).filter((b) => b.c).map((b) => ({ lat: b.c[0], lng: b.c[1], portas: b.portas, nome: b.nome, projetada: b.projetada, ocupadas: b.ocupadas, contratos: b.contratos }));
         cacheCtos = { ate: Date.now() + TTL_CTOS_MS, valor, pendente: null };
         return valor;
     })().finally(() => { cacheCtos.pendente = null; });

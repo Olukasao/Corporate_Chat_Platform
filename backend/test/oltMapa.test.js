@@ -28,14 +28,16 @@ test("pontos: um por contrato (o pior), sem contrato fica de fora, sem localiza�
     const cache = new Map([["10", [-23.31, -46.72, "Centro", 1]], ["11", [null, null, "", 1]]]);
     const r = montarPontos([
         { contrato: "10", idOlt: "a", status: "Online", rxOnu: -20, rxOlt: -22 },
-        { contrato: "10", idOlt: "b", status: "Online", rxOnu: -28.04, rxOlt: -22 },
+        { contrato: "10", idOlt: "b", status: "Online", rxOnu: -28.04, rxOlt: -22, olt: "OLT-1", slot: 1, pon: 15 },
         { contrato: "11", idOlt: "c", status: "LOSS", rxOnu: -99.99 },
         { contrato: "12", idOlt: "d", status: "Online", rxOnu: -20 },
         { contrato: "", idOlt: "e", status: "Online", rxOnu: -20 },
     ], cache, -27);
     assert.equal(r.clientes, 3);
     assert.equal(r.semLocal, 2);
-    assert.deepEqual(r.pontos, [[-23.31, -46.72, ESTADOS.indexOf("critico"), "10", "b", -28]]);
+    assert.deepEqual(r.pontos, [[-23.31, -46.72, ESTADOS.indexOf("critico"), "10", "b", -28, 0, 0]]);
+    assert.deepEqual(r.pons, ["OLT-1|1/15"]);
+    assert.deepEqual(r.bairros, ["Centro"]);
     assert.equal(r.contagem.critico, 1);
     assert.equal(r.contagem.loss, 1);
     assert.equal(r.contagem.bom, 1);
@@ -47,4 +49,15 @@ test("leitura antiga dos equipamentos serve por até 12 h", async () => {
     assert.equal(leituraAproveitavel({ lidoEm: "2026-12-15T11:00:00Z", equipamentos: [] }, agora), true);
     assert.equal(leituraAproveitavel({ lidoEm: "2026-12-14T23:00:00Z", equipamentos: [] }, agora), false);
     assert.equal(leituraAproveitavel(null, agora), false);
+});
+
+test("busca de endereço: normaliza o retorno, usa cache e ignora consulta curta", async () => {
+    const { buscarEndereco } = await import("../src/services/oltMapaService.js");
+    let chamadas = 0;
+    const buscar = async () => { chamadas += 1; return { ok: true, json: async () => [{ lat: "-23.36432", lon: "-46.74081", display_name: "Rua A, Caieiras" }, { lat: "x", lon: "y" }] }; };
+    assert.deepEqual(await buscarEndereco("ab", { buscar }), []);
+    const r = await buscarEndereco("Rua A 100 Caieiras", { buscar });
+    assert.deepEqual(r, [{ lat: -23.36432, lng: -46.74081, nome: "Rua A, Caieiras" }]);
+    await buscarEndereco("Rua A 100 Caieiras", { buscar });
+    assert.equal(chamadas, 1);
 });

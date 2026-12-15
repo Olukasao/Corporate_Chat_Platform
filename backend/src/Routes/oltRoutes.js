@@ -15,7 +15,7 @@ import { usuarioTemModulo } from "../services/funcoesService.js";
 import { sincronizarAlertasIgnorados } from "../services/iaAdminService.js";
 import { searchCustomers } from "../services/sgpCustomerService.js";
 import { buscarOnus, fichaDaOnu, obterSaudeBase } from "../services/oltSaudeService.js";
-import { obterMapaRede, obterQuedasAoVivo } from "../services/oltMapaService.js";
+import { buscarEndereco, obterMapaRede, obterQuedasAoVivo } from "../services/oltMapaService.js";
 
 // Incidentes de rede (OLT Cloud), somente leitura. Quem já tem acesso aos diagnósticos de rede (NOC) vê a tela.
 const router = Router();
@@ -203,6 +203,16 @@ router.get("/integrations/olt/mapa/quedas", authMiddleware, exigirPermissao, asy
         return res.json({ configurada: true, ...(await obterQuedasAoVivo()) });
     } catch (erro) {
         return responderErro(res, erro);
+    }
+});
+
+// Viabilidade: endereço digitado -> coordenadas (consulta externa só quando a pessoa busca).
+router.get("/integrations/olt/mapa/endereco", authMiddleware, exigirPermissao, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+        return res.json({ itens: await buscarEndereco(req.query?.q) });
+    } catch (erro) {
+        return res.status(502).json({ message: erro?.message || "Busca de endereço indisponível." });
     }
 });
 

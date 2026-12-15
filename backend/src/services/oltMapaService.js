@@ -121,14 +121,21 @@ let ctosGuardadas = null;
 let lendoCtos = false;
 const ctosSemEsperar = () => {
     if (!ctosGuardadas) {
-        try { ctosGuardadas = JSON.parse(fs.readFileSync(ARQUIVO_CTOS, "utf8")); } catch { ctosGuardadas = []; }
+        try {
+            const v = JSON.parse(fs.readFileSync(ARQUIVO_CTOS, "utf8"));
+            ctosGuardadas = Array.isArray(v) ? { ctos: v, ligacoes: [] } : v; // formato antigo era só a lista
+        } catch { ctosGuardadas = { ctos: [], ligacoes: [] }; }
     }
     if (!lendoCtos) {
         lendoCtos = true;
         listarCtos() // cache de 1 h em memória: só vai à OLT Cloud quando venceu
             .then((lista) => {
-                const novas = lista.map((c) => [c.lat, c.lng, c.portas]);
-                if (novas.length && JSON.stringify(novas) !== JSON.stringify(ctosGuardadas)) {
+                // CTO = [lat, lng, portas, ocupadas registradas, nome, projetada(1/0)]; ligação real = [índice da CTO, contrato] (a OLT quase não registra, mas o que registra é certo).
+                const ctos = lista.map((c) => [c.lat, c.lng, c.portas, c.ocupadas ?? 0, c.nome ?? "", c.projetada ? 1 : 0]);
+                const ligacoes = [];
+                lista.forEach((c, i) => { for (const k of c.contratos ?? []) ligacoes.push([i, k]); });
+                const novas = { ctos, ligacoes };
+                if (ctos.length && JSON.stringify(novas) !== JSON.stringify(ctosGuardadas)) {
                     ctosGuardadas = novas;
                     try { fs.writeFileSync(ARQUIVO_CTOS, JSON.stringify(novas), { mode: 0o600 }); } catch { /* fica só na memória */ }
                 }
@@ -161,6 +168,12 @@ export const montarPontos = (equipamentos, cache, dbm) => {
         if (!atual || PESO[estado] > PESO[atual.estado]) porContrato.set(c, { e, estado });
     }
     const pontos = [];
+    const pons = [], bairros = [];
+    const indice = (lista, mapa, valor) => {
+        if (!mapa.has(valor)) { mapa.set(valor, lista.length); lista.push(valor); }
+        return mapa.get(valor);
+    };
+    const mapaPons = new Map(), mapaBairros = new Map();
     const contagem = Object.fromEntries(ESTADOS.map((s) => [s, 0]));
     let semLocal = 0;
     for (const [c, { e, estado }] of porContrato) {
@@ -170,9 +183,11 @@ export const montarPontos = (equipamentos, cache, dbm) => {
         // Fora do ar, a leitura que a OLT guarda é a antiga: não mostra.
         const online = estado !== "semEnergia" && estado !== "loss";
         const rx = online && Number.isFinite(e.rxOnu) && e.rxOnu > -90 && e.rxOnu < 0 ? Math.round(e.rxOnu * 10) / 10 : null;
-        pontos.push([v[0], v[1], ESTADOS.indexOf(estado), c, String(e.idOlt ?? ""), rx]);
+        const pon = `${e.olt || "OLT não informada"}|${e.slot ?? "?"}/${e.pon ?? "?"}`;
+        const bairro = String(v[2] ?? "").trim();
+        pontos.push([v[0], v[1], ESTADOS.indexOf(estado), c, String(e.idOlt ?? ""), rx, indice(pons, mapaPons, pon), bairro ? indice(bairros, mapaBairros, bairro) : -1]);
     }
-    return { pontos, contagem, clientes: porContrato.size, semLocal };
+    return { pontos, contagem, clientes: porContrato.size, semLocal, pons, bairros };
 };
 
 export const obterMapaRede = async ({ dbm } = {}) => {
@@ -180,13 +195,14 @@ export const obterMapaRede = async ({ dbm } = {}) => {
     const { lidoEm, equipamentos } = await listarTodosEquipamentos();
     const contratos = [...new Set(equipamentos.map((e) => String(e.contrato ?? "").trim()).filter(temContrato))];
     preencherCoordenadas(contratos);
-    const ctos = ctosSemEsperar();
+    const { ctos, ligacoes } = ctosSemEsperar();
     return {
         atualizadoEm: lidoEm,
         limite,
         estados: ESTADOS,
         ...montarPontos(equipamentos, carregar(), limite),
         ctos,
+        ligacoes,
         localizacao: { ...progresso, conhecidos: carregar().size },
     };
 };
@@ -220,4 +236,28 @@ export const obterQuedasAoVivo = async () => {
         quedas.push({ id: i.id, tipo: i.tipo, olt: i.olt, slotPon: i.slotPon || i.pon, inicio: i.inicio, afetados: vistos.size, pontos });
     }
     return { atualizadoEm, quedas };
+};
+
+// ---- viabilidade: endereço digitado -> coordenada (OpenStreetMap/Nominatim, só a pedido e com cache) ----
+const CAIXA_REGIAO = "-47.2,-23.0,-46.3,-23.6"; // Caieiras e arredores: só dá preferência, não proíbe resultados fora
+const cacheEndereco = new Map();
+let ultimaBuscaEndereco = 0;
+export const buscarEndereco = async (consulta, { buscar = fetch } = {}) => {
+    const q = String(consulta ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+    if (q.length < 4) return [];
+    if (cacheEndereco.has(q)) return cacheEndereco.get(q);
+    // A política do serviço pede no máximo 1 busca por segundo.
+    const espera = ultimaBuscaEndereco + 1100 - Date.now();
+    ultimaBuscaEndereco = Date.now() + Math.max(0, espera);
+    if (espera > 0) await new Promise((r) => setTimeout(r, espera));
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=br&viewbox=${CAIXA_REGIAO}&q=${encodeURIComponent(q)}`;
+    const resposta = await buscar(url, { headers: { "User-Agent": "workspace-mapa-viabilidade/1.0", "Accept-Language": "pt-BR" }, signal: AbortSignal.timeout(8000) });
+    if (!resposta.ok) throw new Error(`Busca de endereço indisponível (${resposta.status}).`);
+    const lista = await resposta.json();
+    const itens = (Array.isArray(lista) ? lista : [])
+        .map((x) => ({ lat: Math.round(Number(x.lat) * 1e5) / 1e5, lng: Math.round(Number(x.lon) * 1e5) / 1e5, nome: String(x.display_name ?? "").slice(0, 160) }))
+        .filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lng));
+    if (cacheEndereco.size > 300) cacheEndereco.clear();
+    cacheEndereco.set(q, itens);
+    return itens;
 };
