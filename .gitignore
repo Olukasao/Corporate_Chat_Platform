@@ -28,6 +28,7 @@ playwright-report/
 
 # Runtime/user-generated data
 uploads/
+backend/cache/
 backups/
 frontend/public/sounds/custom/
 

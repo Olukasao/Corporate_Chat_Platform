@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+process.env.OLTCLOUD_BASE_URL = "https://olt.example.test";
+process.env.OLTCLOUD_TOKEN = "token-fixo";
+
+const { contratosParaLer, estadoNoMapa, montarPontos, ESTADOS } = await import("../src/services/oltMapaService.js");
+
+test("contratos para ler: novos primeiro, depois vencidos; sem coordenada vence mais cedo", () => {
+    const agora = 1_000_000_000;
+    const cache = new Map([
+        ["1", [-23.3, -46.7, "Centro", agora - 3600]], // recente
+        ["2", [-23.3, -46.7, "Centro", agora - 15 * 86400]], // vencido
+        ["3", [null, null, "", agora - 3 * 86400]], // sem coordenada há 3 dias
+        ["4", [null, null, "", agora - 3600]], // sem coordenada recente
+    ]);
+    assert.deepEqual(contratosParaLer(["1", "2", "3", "4", "5"], cache, agora), ["5", "2", "3"]);
+});
+
+test("estado no mapa: online pelo sinal, fora do ar separa energia de LOSS", () => {
+    assert.equal(estadoNoMapa({ status: "Online", rxOnu: -20, rxOlt: -22 }, -27), "bom");
+    assert.equal(estadoNoMapa({ status: "Online", rxOnu: -28, rxOlt: -22 }, -27), "critico");
+    assert.equal(estadoNoMapa({ status: "Sem Energia" }, -27), "semEnergia");
+    assert.equal(estadoNoMapa({ status: "LOSS" }, -27), "loss");
+});
+
+test("pontos: um por contrato (o pior), sem contrato fica de fora, sem localização é contado", () => {
+    const cache = new Map([["10", [-23.31, -46.72, "Centro", 1]], ["11", [null, null, "", 1]]]);
+    const r = montarPontos([
+        { contrato: "10", idOlt: "a", status: "Online", rxOnu: -20, rxOlt: -22 },
+        { contrato: "10", idOlt: "b", status: "Online", rxOnu: -28.04, rxOlt: -22 },
+        { contrato: "11", idOlt: "c", status: "LOSS", rxOnu: -99.99 },
+        { contrato: "12", idOlt: "d", status: "Online", rxOnu: -20 },
+        { contrato: "", idOlt: "e", status: "Online", rxOnu: -20 },
+    ], cache, -27);
+    assert.equal(r.clientes, 3);
+    assert.equal(r.semLocal, 2);
+    assert.deepEqual(r.pontos, [[-23.31, -46.72, ESTADOS.indexOf("critico"), "10", "b", -28]]);
+    assert.equal(r.contagem.critico, 1);
+    assert.equal(r.contagem.loss, 1);
+    assert.equal(r.contagem.bom, 1);
+});

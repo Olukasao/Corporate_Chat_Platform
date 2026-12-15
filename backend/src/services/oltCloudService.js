@@ -318,7 +318,7 @@ const MAX_INCIDENTES_ENRIQUECIDOS = 40;
 const SIMULTANEAS_ENRIQUECER = 4;
 const cacheEquipamentosPon = new Map(); // "olt|slot|pon" -> { ate, valor, pendente }
 const chavePon = (i) => `${i.oltId}|${i.slotPon}|${i.ponId || i.pon}`;
-const equipamentosDaPonEmCache = (incidente) => {
+export const equipamentosDaPonEmCache = (incidente) => {
     const chave = chavePon(incidente);
     const hit = cacheEquipamentosPon.get(chave);
     if (hit?.valor && Date.now() < hit.ate) return Promise.resolve(hit.valor);

@@ -15,6 +15,7 @@ import { usuarioTemModulo } from "../services/funcoesService.js";
 import { sincronizarAlertasIgnorados } from "../services/iaAdminService.js";
 import { searchCustomers } from "../services/sgpCustomerService.js";
 import { buscarOnus, fichaDaOnu, obterSaudeBase } from "../services/oltSaudeService.js";
+import { obterMapaRede, obterQuedasAoVivo } from "../services/oltMapaService.js";
 
 // Incidentes de rede (OLT Cloud), somente leitura. Quem já tem acesso aos diagnósticos de rede (NOC) vê a tela.
 const router = Router();
@@ -178,6 +179,28 @@ router.get("/integrations/olt/saude", authMiddleware, exigirPermissao, async (re
     try {
         marcarUsoAnalises();
         return res.json({ configurada: true, ...(await obterSaudeBase({ dbm: req.query?.dbm })) });
+    } catch (erro) {
+        return responderErro(res, erro);
+    }
+});
+
+// Mapa da rede: clientes coloridos pelo sinal + CTOs (localização do SGP, lida aos poucos em segundo plano).
+router.get("/integrations/olt/mapa", authMiddleware, exigirPermissao, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!lerConfigurada(res)) return undefined;
+    try {
+        return res.json({ configurada: true, ...(await obterMapaRede({ dbm: req.query?.dbm })) });
+    } catch (erro) {
+        return responderErro(res, erro);
+    }
+});
+
+// Quedas ativas no mapa (leve: o mapa pergunta a cada 30 s).
+router.get("/integrations/olt/mapa/quedas", authMiddleware, exigirPermissao, async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!oltCloudConfigurada()) return res.json({ configurada: false, quedas: [] });
+    try {
+        return res.json({ configurada: true, ...(await obterQuedasAoVivo()) });
     } catch (erro) {
         return responderErro(res, erro);
     }
