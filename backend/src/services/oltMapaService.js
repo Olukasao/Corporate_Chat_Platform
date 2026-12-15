@@ -115,6 +115,30 @@ export const preencherCoordenadas = (contratos, { consultar = consultarContratos
     return progresso;
 };
 
+// ---- CTOs: mudam pouco; guardadas em disco e nunca seguram o mapa (a lista leva ~10 s na OLT Cloud) ----
+const ARQUIVO_CTOS = path.join(path.dirname(ARQUIVO), "olt-ctos.json");
+let ctosGuardadas = null;
+let lendoCtos = false;
+const ctosSemEsperar = () => {
+    if (!ctosGuardadas) {
+        try { ctosGuardadas = JSON.parse(fs.readFileSync(ARQUIVO_CTOS, "utf8")); } catch { ctosGuardadas = []; }
+    }
+    if (!lendoCtos) {
+        lendoCtos = true;
+        listarCtos() // cache de 1 h em memória: só vai à OLT Cloud quando venceu
+            .then((lista) => {
+                const novas = lista.map((c) => [c.lat, c.lng, c.portas]);
+                if (novas.length && JSON.stringify(novas) !== JSON.stringify(ctosGuardadas)) {
+                    ctosGuardadas = novas;
+                    try { fs.writeFileSync(ARQUIVO_CTOS, JSON.stringify(novas), { mode: 0o600 }); } catch { /* fica só na memória */ }
+                }
+            })
+            .catch(() => undefined)
+            .finally(() => { lendoCtos = false; });
+    }
+    return ctosGuardadas;
+};
+
 // ---- mapa ----
 const temContrato = (c) => /^\d+$/.test(c);
 const PESO = { critico: 6, loss: 5, semEnergia: 4, baixo: 3, alto: 2, sem_leitura: 1, bom: 0 };
@@ -156,8 +180,7 @@ export const obterMapaRede = async ({ dbm } = {}) => {
     const { lidoEm, equipamentos } = await listarTodosEquipamentos();
     const contratos = [...new Set(equipamentos.map((e) => String(e.contrato ?? "").trim()).filter(temContrato))];
     preencherCoordenadas(contratos);
-    let ctos = [];
-    try { ctos = (await listarCtos()).map((c) => [c.lat, c.lng, c.portas]); } catch { /* o mapa funciona sem as CTOs */ }
+    const ctos = ctosSemEsperar();
     return {
         atualizadoEm: lidoEm,
         limite,

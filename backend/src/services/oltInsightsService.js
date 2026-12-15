@@ -1,6 +1,9 @@
 // Análises da rede em cima da OLT Cloud (SOMENTE LEITURA): sinal crítico por PON, clientes que "piscam" (quedas repetidas),
 // ranking de PONs problemáticas e a estabilidade de um contrato (para a ficha do cliente).
 // Nada aqui devolve senha, login PPPoE ou endereço: só contrato, série da ONU, sinal e horários.
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { get, listaDe, parametros, todasAsPaginas, texto, numero, normalizarAlerta, equipamentoAfetado, equipamentosDoContrato } from "./oltCloudService.js";
 
 const FUSO = "-03:00"; // a OLT Cloud devolve data/hora local de Brasília, sem fuso
@@ -40,17 +43,59 @@ const equipamentoResumo = (e) => ({
 });
 
 const TTL_EQUIPAMENTOS_MS = 10 * 60_000;
+// Leitura antiga ainda serve na hora (com "atualizado há X") enquanto a nova é buscada em segundo plano.
+const VALIDADE_ANTIGA_MS = 12 * HORA;
+// A última leitura fica em disco: depois de reiniciar o servidor (ou 1 h sem uso), ninguém espera os ~30 s.
+const ARQUIVO_EQUIPAMENTOS = process.env.OLT_EQUIPAMENTOS_CACHE || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../cache/olt-equipamentos.json");
 let cacheEquipamentos = { ate: 0, valor: null, pendente: null };
-/** Todos os equipamentos (10 mil+), em cache: várias telas usam a mesma leitura. */
-export const listarTodosEquipamentos = async ({ forcar = false } = {}) => {
-    if (!forcar && cacheEquipamentos.valor && Date.now() < cacheEquipamentos.ate) return cacheEquipamentos.valor;
+
+const lerEquipamentosDoDisco = () => {
+    try {
+        const v = JSON.parse(fs.readFileSync(ARQUIVO_EQUIPAMENTOS, "utf8"));
+        return v && typeof v.lidoEm === "string" && Array.isArray(v.equipamentos) ? v : null;
+    } catch {
+        return null;
+    }
+};
+const gravarEquipamentosNoDisco = (valor) => {
+    try {
+        fs.mkdirSync(path.dirname(ARQUIVO_EQUIPAMENTOS), { recursive: true, mode: 0o700 });
+        const tmp = `${ARQUIVO_EQUIPAMENTOS}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify(valor), { mode: 0o600 });
+        fs.renameSync(tmp, ARQUIVO_EQUIPAMENTOS);
+    } catch (erro) {
+        console.warn("[OLT] Não foi possível guardar a leitura dos equipamentos:", erro?.message);
+    }
+};
+
+const lerEquipamentosDaOlt = () => {
     cacheEquipamentos.pendente ??= (async () => {
         const brutos = await todasAsPaginas("/api/v2/ftth/equipment/list", {}, ["data", "equipment", "items", "results"], 1000);
         const valor = { lidoEm: new Date().toISOString(), equipamentos: brutos.map(equipamentoResumo) };
         cacheEquipamentos = { ate: Date.now() + TTL_EQUIPAMENTOS_MS, valor, pendente: null };
+        gravarEquipamentosNoDisco(valor);
         return valor;
     })().finally(() => { cacheEquipamentos.pendente = null; });
     return cacheEquipamentos.pendente;
+};
+
+/** Leitura antiga ainda aproveitável (até 12 h)? Puro, para teste. */
+export const leituraAproveitavel = (valor, agora = Date.now()) =>
+    !!valor && agora - Date.parse(valor.lidoEm) < VALIDADE_ANTIGA_MS;
+
+/**
+ * Todos os equipamentos (10 mil+), em cache compartilhado: várias telas e pessoas usam a mesma leitura.
+ * Vencida (ou só a do disco, após reiniciar): devolve a antiga na hora e renova em segundo plano.
+ */
+export const listarTodosEquipamentos = async ({ forcar = false } = {}) => {
+    if (forcar) return lerEquipamentosDaOlt();
+    if (cacheEquipamentos.valor && Date.now() < cacheEquipamentos.ate) return cacheEquipamentos.valor;
+    if (!cacheEquipamentos.valor) cacheEquipamentos.valor = lerEquipamentosDoDisco();
+    if (leituraAproveitavel(cacheEquipamentos.valor)) {
+        lerEquipamentosDaOlt().catch((erro) => console.warn("[OLT] Renovação dos equipamentos falhou:", erro?.message));
+        return cacheEquipamentos.valor;
+    }
+    return lerEquipamentosDaOlt();
 };
 
 const chaveDaPon = (e) => `${e.olt}|${e.slot}|${e.pon}`;

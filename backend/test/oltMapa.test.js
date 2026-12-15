@@ -40,3 +40,11 @@ test("pontos: um por contrato (o pior), sem contrato fica de fora, sem localizaÃ
     assert.equal(r.contagem.loss, 1);
     assert.equal(r.contagem.bom, 1);
 });
+
+test("leitura antiga dos equipamentos serve por atÃ© 12 h", async () => {
+    const { leituraAproveitavel } = await import("../src/services/oltInsightsService.js");
+    const agora = Date.parse("2026-12-15T12:00:00Z");
+    assert.equal(leituraAproveitavel({ lidoEm: "2026-12-15T11:00:00Z", equipamentos: [] }, agora), true);
+    assert.equal(leituraAproveitavel({ lidoEm: "2026-12-14T23:00:00Z", equipamentos: [] }, agora), false);
+    assert.equal(leituraAproveitavel(null, agora), false);
+});
