@@ -45,9 +45,9 @@ module.exports = {
         // Workscape Pulse (aba Calendário da Agenda): ligado em 10/12/2026 a pedido do dono. Para desligar: 'false' + pm2 restart chat-interno --update-env.
         WORKSCAPE_PULSE_CALENDAR_ENABLED: process.env.WORKSCAPE_PULSE_CALENDAR_ENABLED || 'true',
         WORKSCAPE_ESCALAS_ENABLED: process.env.WORKSCAPE_ESCALAS_ENABLED || 'true',
-        // No computador, o chat web mostra só a tela de baixar o Workspace (celular segue normal).
-        // Para liberar o chat web no desktop de novo: 'false' + pm2 restart chat-interno --update-env.
-        CHAT_DESKTOP_SOMENTE_DOWNLOAD: process.env.CHAT_DESKTOP_SOMENTE_DOWNLOAD || 'true',
+        // 'true' faz o chat web no computador mostrar só a tela de baixar o Workspace (celular segue normal).
+        // Desligado agora (chat web normal no desktop). Reativar: 'true' + pm2 restart chat-interno --update-env.
+        CHAT_DESKTOP_SOMENTE_DOWNLOAD: process.env.CHAT_DESKTOP_SOMENTE_DOWNLOAD || 'false',
         JWT_SECRET: process.env.JWT_SECRET || '',
         JWT_EXPIRES_IN: '7d',
         DB_HOST: 'localhost',

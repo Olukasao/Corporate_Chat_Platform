@@ -5,7 +5,9 @@
 //
 // Para desligar: CHAT_DESKTOP_SOMENTE_DOWNLOAD=false (pm2 restart chat-interno --update-env).
 
-const ATIVO = (process.env.CHAT_DESKTOP_SOMENTE_DOWNLOAD ?? 'true').toLowerCase() !== 'false';
+// Desligado por padrão (chat web normal no desktop). Para voltar a mostrar só a tela de baixar:
+// CHAT_DESKTOP_SOMENTE_DOWNLOAD=true + pm2 restart chat-interno --update-env.
+const ATIVO = (process.env.CHAT_DESKTOP_SOMENTE_DOWNLOAD ?? 'false').toLowerCase() === 'true';
 
 // Celular/tablet: segue para o chat normal.
 const MOVEL = /(Android|webOS|iPhone|iPad|iPod|BlackBerry|BB10|IEMobile|Opera Mini|Mobile|Windows Phone|Silk|Kindle)/i;
