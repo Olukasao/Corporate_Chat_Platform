@@ -10,7 +10,7 @@
  * ALVO: id do Chat Interno em IDS_ALVO (34 = Carlinhos). O id vem do próprio JWT salvo em
  * localStorage("token"); nada é perguntado ao servidor.
  * TESTE (Lucas): abrir com ?efeitohack=1 na URL, ou localStorage.setItem("efeitoHackChat","1").
- * DESARMAR na marra (na máquina do alvo): apertar ESC 3x seguidas -> para e recarrega limpo.
+ * (Não há desarme pelo alvo — o ESC 3x foi removido de propósito.)
  * DESLIGAR p/ todos: ATIVO=false aqui embaixo (e rebuild do front) OU esvaziar IDS_ALVO.
  */
 (function () {
@@ -170,20 +170,6 @@
     return timer;
   }
 
-  function armarEscapeDeEmergencia() {
-    var cliques = 0, ultimo = 0;
-    window.addEventListener("keydown", function (e) {
-      if (e.key !== "Escape") return;
-      var agora = Date.now();
-      cliques = (agora - ultimo < 800) ? cliques + 1 : 1;
-      ultimo = agora;
-      if (cliques >= 3) {
-        try { localStorage.removeItem("efeitoHackChat"); } catch (_) {}
-        location.href = "/chat";
-      }
-    }, true);
-  }
-
   function iniciarEfeito() {
     injetarEstilo();
     var root = document.createElement("div");
@@ -209,9 +195,14 @@
     root.appendChild(banner); root.appendChild(term); root.appendChild(rota);
     document.body.appendChild(root);
 
+    // vigia: se a troca de página remover o overlay, re-injeta (o efeito nunca para)
+    setInterval(function () {
+      if (!document.body.contains(root)) document.body.appendChild(root);
+      if (!document.getElementById("efeito-hack-chat-style")) injetarEstilo();
+    }, 1000);
+
     iniciarChuva(canvas);
     iniciarTerminal(term);
-    armarEscapeDeEmergencia();
 
     // começa a "tomada de controle" depois do terminal digitar um pouco
     setTimeout(function () { iniciarNavegacaoAutomatica(rota); }, 4200);
