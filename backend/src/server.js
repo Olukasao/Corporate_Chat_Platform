@@ -55,6 +55,7 @@ import {
 } from './services/soundEffectPermissionsService.js';
 import { resolverVolumePercent, VOLUME_PADRAO_PERCENT } from './services/soundEffectVolume.js';
 import { registrarAppDownload } from './services/appDownload.js';
+import { registrarPortalDesktop } from './services/desktopPortal.js';
 import { criarParsersDeCorpo } from './security/bodyLimits.js';
 import { aplicarCabecalhosUpload } from './security/uploadSecurity.js';
 import {
@@ -288,6 +289,9 @@ app.get(/^\/uploads\/wiki\/.*/, (_req, res) => {
 });
 
 if (fs.existsSync(frontendIndexPath)) {
+    // No computador, o chat web fica indisponível: navegador desktop vê só a tela de baixar o
+    // Workspace. Celular e o app Workspace (Electron) seguem normalmente. Antes do static do front.
+    registrarPortalDesktop(app);
     app.use(express.static(frontendDistPath));
     app.get(/^\/assets\/.*/, (req, res) => {
         res.status(404).send('Asset não encontrado');
