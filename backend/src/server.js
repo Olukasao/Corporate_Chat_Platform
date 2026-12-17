@@ -1691,7 +1691,7 @@ io.on('connection', (socket) => {
     // Pegadinhas visuais (aba Pegadinhas, só do dono dos efeitos — o Lucas): manda um efeito só-visual
     // para a tela de quem está com o Workspace ABERTO (não vai para o agente de áudio). A pessoa sempre
     // consegue sair sozinha pelo X no canto, e quem envia também pode cortar com "Parar".
-    const EFEITOS_PEGADINHA = new Set(['hack', 'confetti']);
+    const EFEITOS_PEGADINHA = new Set(['hack', 'confetti', 'preto', 'tremor', 'emoji']);
     socket.on('admin:play-prank-effect', async (data = {}, callback) => {
         const responder = (payload) => { try { if (typeof callback === 'function') callback(payload); } catch { /* ignore */ } };
         try {
