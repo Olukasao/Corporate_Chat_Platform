@@ -21,7 +21,7 @@ const CSS = `
 #${ID_RAIZ}.peg-hack{animation:pegFlicker 4s infinite steps(60);}
 @keyframes pegGlitch{0%{transform:translate(0,0) skewX(0)}20%{transform:translate(-5px,2px) skewX(-3deg);filter:hue-rotate(40deg)}45%{transform:translate(4px,-3px) skewX(2deg);filter:contrast(1.4) saturate(1.5)}70%{transform:translate(-3px,1px);filter:invert(.04)}100%{transform:translate(0,0) skewX(0);filter:none}}
 body.peg-glitch{animation:pegGlitch .3s steps(3) 2;}
-#${ID_RAIZ} .peg-sair{position:absolute;right:12px;bottom:12px;pointer-events:auto;cursor:pointer;width:10px;height:10px;border-radius:50%;border:1px solid rgba(255,255,255,.5);background:rgba(10,12,16,.72);color:#fff;font-size:8px;line-height:1;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 10px rgba(0,0,0,.4);transition:transform .12s ease,background .12s ease;}
+#${ID_RAIZ} .peg-sair{position:absolute;right:5px;bottom:5px;pointer-events:auto;cursor:pointer;width:5px;height:5px;border-radius:50%;border:1px solid rgba(0, 0, 0, 0.5);background:rgba(10,12,16,.72);color:#fff;font-size:8px;line-height:1;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 10px rgba(0,0,0,.4);transition:transform .12s ease,background .12s ease;}
 /* área de clique invisível bem maior que o X, pra continuar fácil de acertar mesmo pequeno */
 #${ID_RAIZ} .peg-sair::before{content:"";position:absolute;inset:-12px;border-radius:50%;}
 #${ID_RAIZ} .peg-sair:hover{transform:scale(1.3);background:rgba(30,34,42,.92);}
