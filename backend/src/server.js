@@ -52,6 +52,7 @@ import {
     buscarUsuarioAlvoEfeitoSonoro,
     obterNomeGrupoAlvoEfeitosSonoros,
     obterPermissaoEfeitosSonoros,
+    usuarioEhDonoDosEfeitosSonoros,
 } from './services/soundEffectPermissionsService.js';
 import { resolverVolumePercent, VOLUME_PADRAO_PERCENT } from './services/soundEffectVolume.js';
 import { registrarAppDownload } from './services/appDownload.js';
@@ -1684,6 +1685,74 @@ io.on('connection', (socket) => {
         } catch (err) {
             console.error('[SOUND_EFFECTS] Erro ao ajustar o volume ao vivo:', err?.message || err);
             responder({ ok: false, error: 'Erro ao ajustar o volume.' });
+        }
+    });
+
+    // Pegadinhas visuais (aba Pegadinhas, só do dono dos efeitos — o Lucas): manda um efeito só-visual
+    // para a tela de quem está com o Workspace ABERTO (não vai para o agente de áudio). A pessoa sempre
+    // consegue sair sozinha pelo X no canto, e quem envia também pode cortar com "Parar".
+    const EFEITOS_PEGADINHA = new Set(['hack', 'confetti']);
+    socket.on('admin:play-prank-effect', async (data = {}, callback) => {
+        const responder = (payload) => { try { if (typeof callback === 'function') callback(payload); } catch { /* ignore */ } };
+        try {
+            const admin = await autenticarSocketUsuario(socket);
+            // Só o dono dos efeitos (o Lucas) dispara pegadinhas visuais.
+            if (!usuarioEhDonoDosEfeitosSonoros(admin)) {
+                responder({ ok: false, error: 'Acesso negado. Só o dono das pegadinhas pode disparar efeitos.' });
+                return;
+            }
+
+            const efeito = String(data.effect || data.efeito || '').trim().toLowerCase();
+            if (!EFEITOS_PEGADINHA.has(efeito)) {
+                responder({ ok: false, error: 'Efeito não permitido.' });
+                return;
+            }
+
+            const targetUserId = Number(data.target_user_id || data.usuario_id || data.user_id);
+            const alvo = await buscarUsuarioAlvoEfeitoSonoro(admin, targetUserId);
+            if (!alvo) {
+                responder({ ok: false, error: 'Destino não permitido.' });
+                return;
+            }
+
+            // Efeito é só-visual: só vale para quem está com o Workspace aberto (o agente de áudio não desenha nada).
+            const sockets = obterSocketsDoUsuario(targetUserId);
+            if (!sockets.length) {
+                responder({ ok: false, error: `${alvo.nome} não está com o Workspace aberto.` });
+                return;
+            }
+
+            const payload = { effect: efeito, requested_by: admin.nome, created_at: new Date().toISOString() };
+            sockets.forEach((socketId) => io.to(socketId).emit('play-prank-effect', payload));
+            responder({ ok: true, message: `Efeito enviado para ${alvo.nome}.`, effect: efeito, target: { id: alvo.id, nome: alvo.nome } });
+        } catch (err) {
+            console.error('[PEGADINHAS] Erro ao enviar efeito visual:', err?.message || err);
+            responder({ ok: false, error: 'Erro ao enviar o efeito.' });
+        }
+    });
+
+    socket.on('admin:stop-prank-effect', async (data = {}, callback) => {
+        const responder = (payload) => { try { if (typeof callback === 'function') callback(payload); } catch { /* ignore */ } };
+        try {
+            const admin = await autenticarSocketUsuario(socket);
+            if (!usuarioEhDonoDosEfeitosSonoros(admin)) {
+                responder({ ok: false, error: 'Acesso negado.' });
+                return;
+            }
+
+            const targetUserId = Number(data.target_user_id || data.usuario_id || data.user_id);
+            const alvo = await buscarUsuarioAlvoEfeitoSonoro(admin, targetUserId);
+            if (!alvo) {
+                responder({ ok: false, error: 'Destino não permitido.' });
+                return;
+            }
+
+            const sockets = obterSocketsDoUsuario(targetUserId);
+            sockets.forEach((socketId) => io.to(socketId).emit('stop-prank-effect', { requested_by: admin.nome }));
+            responder({ ok: true, message: `Efeito parado na tela de ${alvo.nome}.`, sent_sockets: sockets.length });
+        } catch (err) {
+            console.error('[PEGADINHAS] Erro ao parar efeito visual:', err?.message || err);
+            responder({ ok: false, error: 'Erro ao parar o efeito.' });
         }
     });
 
