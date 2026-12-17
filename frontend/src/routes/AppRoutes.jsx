@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { BrowserNotificationProvider } from "../contexts/BrowserNotificationProvider";
 import ContratacoesPendentes from "../components/ContratacoesPendentes";
+import PegadinhasRemotas from "../components/PegadinhasRemotas";
 import Login from "../pages/Login";
 import AtendimentoSso from "../pages/AtendimentoSso";
 import ChatPage from "../components/Chat/ChatPage";
@@ -55,6 +56,7 @@ export default function AppRoutes() {
     <BrowserRouter>
       <BrowserNotificationProvider>
         <ContratacoesPendentes />
+        <PegadinhasRemotas />
         <Routes>
           <Route path="/atendimento-sso" element={<AtendimentoSso />} />
           <Route path="/login" element={<Login />} />
