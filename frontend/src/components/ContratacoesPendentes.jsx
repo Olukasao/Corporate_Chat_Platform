@@ -9,7 +9,7 @@ import '../styles/ContratacoesPendentes.css';
 // Bolha fixa com o número (brilha enquanto houver pendência), painel com a lista e
 // aviso na tela / do navegador a cada pedido novo.
 
-const ADMIN_CONTRATACOES_URL = 'https://acessanet.com.br/admin/contratacoes';
+const ADMIN_CONTRATACOES_URL = 'https://acessanet.com.br/bastidores/contratacoes';
 const TOAST_MS = 12000;
 const ROTAS_SEM_AVISO = ['/login', '/atendimento-sso'];
 
