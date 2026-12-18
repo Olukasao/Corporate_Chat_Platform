@@ -72,3 +72,18 @@ export function iniciarAvisoAdminLoginFalhas(io, { buscar = fetch } = {}) {
     timer = setTimeout(consultar, 3_000);
     return () => { parado = true; clearTimeout(timer); };
 }
+
+/** Busca as `limite` tentativas de login recusadas mais recentes direto do site (para o Admin). */
+export async function listarAdminLoginFalhas(limite = 100, { buscar = fetch } = {}) {
+    const { URL, TOKEN } = lerConfig();
+    if (!TOKEN) return { configurado: false, itens: [] };
+    const n = Math.min(Math.max(1, Number(limite) || 100), 500);
+    const resposta = await buscar(`${URL}?recentes=${n}`, {
+        headers: { Authorization: `Bearer ${TOKEN}`, Accept: "application/json" },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+    const { itens } = normalizarFalhas(await resposta.json());
+    // Mais recente primeiro para a tela.
+    return { configurado: true, itens: itens.slice().reverse() };
+}

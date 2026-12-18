@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { listarAdminLoginFalhas } from '../services/adminLoginFalhasService.js';
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import dns from "dns/promises";
@@ -16023,6 +16024,16 @@ route.post("/admin/teste-venda", authMiddleware, requireAdmin, async (req, res) 
     } catch (err) {
         console.error("Erro ao disparar teste de venda:", err);
         res.status(500).json({ error: "Erro ao disparar teste de venda" });
+    }
+});
+
+route.get("/admin/seguranca/login-falhas", authMiddleware, requireAdmin, async (req, res) => {
+    try {
+        const { configurado, itens } = await listarAdminLoginFalhas(req.query?.limite || 100);
+        res.json({ configurado, itens });
+    } catch (err) {
+        console.error("Admin segurança: não foi possível buscar os logins recusados do site:", err?.message || err);
+        res.status(502).json({ error: "Não foi possível consultar o painel do site agora." });
     }
 });
 
