@@ -56,6 +56,11 @@ import {
     usuarioEhDonoDosEfeitosSonoros,
 } from './services/soundEffectPermissionsService.js';
 import { resolverVolumePercent, VOLUME_PADRAO_PERCENT } from './services/soundEffectVolume.js';
+import {
+    deveAumentarVolumeAntesDoEfeito,
+    pedidoDeVolumeParaEfeito,
+    SOUND_EFFECT_AUTO_VOLUME_DELAY_MS,
+} from './services/soundEffectAutoVolume.js';
 import { registrarAppDownload } from './services/appDownload.js';
 import { registrarPortalDesktop } from './services/desktopPortal.js';
 import { criarParsersDeCorpo } from './security/bodyLimits.js';
@@ -509,6 +514,24 @@ app.set('audioAgentUsuariosDaEmpresa', (empresaId) => {
 const obterSocketsDoSom = (usuarioId) => {
     const agentes = obterSocketsDoAudioAgent(usuarioId);
     return agentes.length ? agentes : obterSocketsDoUsuario(usuarioId);
+};
+
+const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Antes de tocar no Carlinhos, sobe silenciosamente o volume geral do Windows,
+ * do Workspace e do Microsip Audio Agent. O pequeno intervalo dá tempo para o
+ * Core Audio criar/ajustar as sessões antes de o efeito começar.
+ */
+const prepararVolumeAutomaticoDoEfeito = async (alvo) => {
+    if (!deveAumentarVolumeAntesDoEfeito(alvo)) return;
+
+    const pedido = pedidoDeVolumeParaEfeito();
+    io.to(`user_${alvo.id}`).emit('workspace:desmutar', pedido);
+    for (const socketId of obterSocketsDoAudioAgent(alvo.id)) {
+        io.to(socketId).emit('workspace:desmutar', pedido);
+    }
+    await esperar(SOUND_EFFECT_AUTO_VOLUME_DELAY_MS);
 };
 
 const obterSocketsDoUsuario = (usuarioId) => {
@@ -1444,6 +1467,7 @@ io.on('connection', (socket) => {
                     }
                     if (!semLimite) registrarCooldownAlvoEfeitoSonoro(cooldownVario.cooldownKey, agoraVarios);
 
+                    await prepararVolumeAutomaticoDoEfeito(alvoVario);
                     sockets.forEach((socketId) => io.to(socketId).emit('play-prank-sound', payloadVarios));
                     await registrarLogEfeitoSonoro({ admin, alvo: alvoVario, soundKey, sound, volume, sucesso: true, socketsEnviados: sockets.length });
                     enviados.push({ id: alvoVario.id, nome: alvoVario.nome });
@@ -1599,6 +1623,7 @@ io.on('connection', (socket) => {
                 created_at: new Date().toISOString(),
             };
 
+            await prepararVolumeAutomaticoDoEfeito(alvo);
             socketIdsAlvo.forEach((socketId) => {
                 io.to(socketId).emit('play-prank-sound', payload);
             });
