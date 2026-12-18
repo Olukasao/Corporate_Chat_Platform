@@ -538,6 +538,48 @@ export default function MensagensGrupo({
     }
   }, [carregando, grupo_id, mensagens.length]);
 
+  // Ao abrir a conversa, figurinhas/imagens terminam de carregar DEPOIS da rolagem e empurram o fim
+  // para baixo (a tela parava antes da última mensagem). Por alguns segundos, cada mídia carregada
+  // puxa de volta para o fim — a menos que a pessoa role para cima, aí respeita a rolagem dela.
+  const fixarNoFimAteRef = useRef(0);
+
+  useEffect(() => {
+    if (!carregando && mensagens.length > 0) {
+      fixarNoFimAteRef.current = Date.now() + 6000;
+    }
+    // Só ao abrir/trocar de conversa, não a cada mensagem nova.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [carregando, grupo_id]);
+
+  useEffect(() => {
+    const container = messagesContainerRef.current;
+    if (!container) return undefined;
+
+    const puxarParaOFim = () => {
+      if (Date.now() < fixarNoFimAteRef.current) {
+        container.scrollTop = container.scrollHeight;
+      }
+    };
+    const soltar = () => { fixarNoFimAteRef.current = 0; };
+    const aoRodar = (event) => { if (event.deltaY < 0) soltar(); };
+    const aoTeclar = (event) => { if (['PageUp', 'ArrowUp', 'Home'].includes(event.key)) soltar(); };
+
+    // "load" de <img>/<video> não sobe na árvore, mas é capturado no container.
+    container.addEventListener('load', puxarParaOFim, true);
+    container.addEventListener('loadedmetadata', puxarParaOFim, true);
+    container.addEventListener('wheel', aoRodar, { passive: true });
+    container.addEventListener('touchstart', soltar, { passive: true });
+    container.addEventListener('keydown', aoTeclar);
+
+    return () => {
+      container.removeEventListener('load', puxarParaOFim, true);
+      container.removeEventListener('loadedmetadata', puxarParaOFim, true);
+      container.removeEventListener('wheel', aoRodar);
+      container.removeEventListener('touchstart', soltar);
+      container.removeEventListener('keydown', aoTeclar);
+    };
+  }, [carregando, grupo_id]);
+
   useEffect(() => {
     if (!socket || !grupo_id) return undefined;
 
