@@ -432,7 +432,26 @@ export default function MensagensDiretas({
       if (requestId !== loadRequestIdRef.current) return;
 
       setConversaId(res.data.conversa_id);
-      setMensagens(normalizarMensagens(res.data.mensagens || []));
+      const doServidor = normalizarMensagens(res.data.mensagens || []);
+      if (mostrarLoading) {
+        // Abrindo a conversa: a lista do servidor é a verdade.
+        setMensagens(doServidor);
+      } else {
+        // Recarga em segundo plano (foco da janela, reconexão...): a resposta pode ter sido montada
+        // ANTES de uma mensagem que a pessoa acabou de enviar/receber. Substituir a lista "comia"
+        // essa mensagem até reabrir a conversa. Junta a resposta com o que for mais novo na tela.
+        const conversaResposta = Number(res.data.conversa_id);
+        setMensagens((prev) => {
+          const idsServidor = new Set(doServidor.map((msg) => Number(msg.id)));
+          const maiorIdServidor = doServidor.reduce((maior, msg) => Math.max(maior, Number(msg.id) || 0), 0);
+          const maisNovas = prev.filter((msg) => {
+            const id = Number(msg?.id);
+            if (!id || idsServidor.has(id) || id <= maiorIdServidor) return false;
+            return Number(msg?.conversa_id ?? msg?.conversa_direta_id) === conversaResposta;
+          });
+          return maisNovas.length ? normalizarMensagens([...doServidor, ...maisNovas]) : doServidor;
+        });
+      }
       setMensagemFixada(res.data.pinned_message || null);
 
       if (socket) {

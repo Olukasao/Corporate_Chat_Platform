@@ -379,7 +379,25 @@ export default function MensagensGrupo({
 
       if (requestId !== loadRequestIdRef.current) return;
 
-      setMensagens(normalizarMensagens(res.data.mensagens || []));
+      const doServidor = normalizarMensagens(res.data.mensagens || []);
+      if (mostrarLoading) {
+        // Abrindo o grupo: a lista do servidor é a verdade.
+        setMensagens(doServidor);
+      } else {
+        // Recarga em segundo plano: a resposta pode ter sido montada ANTES de uma mensagem recém-enviada
+        // ou recebida. Substituir a lista "comia" essa mensagem até reabrir. Junta com o que for mais novo.
+        const grupoAtual = Number(grupo_id);
+        setMensagens((prev) => {
+          const idsServidor = new Set(doServidor.map((msg) => Number(msg.id)));
+          const maiorIdServidor = doServidor.reduce((maior, msg) => Math.max(maior, Number(msg.id) || 0), 0);
+          const maisNovas = prev.filter((msg) => {
+            const id = Number(msg?.id);
+            if (!id || idsServidor.has(id) || id <= maiorIdServidor) return false;
+            return Number(msg?.grupo_id) === grupoAtual;
+          });
+          return maisNovas.length ? normalizarMensagens([...doServidor, ...maisNovas]) : doServidor;
+        });
+      }
       setMensagemFixada(res.data.pinned_message || null);
 
       if (socket) {
