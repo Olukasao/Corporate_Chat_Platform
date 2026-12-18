@@ -46,6 +46,7 @@ import {
     obterResumoContratacoes,
     SALA_CONTRATACOES,
 } from './services/contratacoesPendentesService.js';
+import { iniciarAvisoAdminLoginFalhas, SALA_SEGURANCA_SITE } from './services/adminLoginFalhasService.js';
 import { AUDIT_LEVELS, AUDIT_TYPES, registrarAuditoria } from './services/auditService.js';
 import { getAllowedSoundEffect, PUBLIC_SOUNDS_ROOT } from './services/soundEffectsService.js';
 import {
@@ -421,6 +422,8 @@ iniciarMonitorOlt({
 
 // Contratações pendentes do site (eventos contratacoes:resumo e contratacoes:novo).
 iniciarContratacoesPendentes(io);
+// Login recusado no painel do site (evento seguranca:admin-login-falha) só para o dono.
+iniciarAvisoAdminLoginFalhas(io);
 // Avaliações novas do atendimento (evento avaliacoes:nova) para quem tem a área Chamados.
 iniciarAvaliacoesNovas(io);
 // Trocas de senha do Wi-Fi pela Central (evento wifi:troca) para quem tem a área Chamados.
@@ -1006,7 +1009,9 @@ const entrarSalasDoUsuario = async (socket, { usuarioId, empresaId, motivo = 'sy
     socket.join(`empresa_${empresaKey}`);
     socket.join(SALA_CONTRATACOES);
     try {
-        const [pessoa] = await db.query('SELECT id, perfil, setor_id, empresa_id FROM usuarios WHERE id = ? AND deletado_em IS NULL', [usuarioKey]);
+        const [pessoa] = await db.query('SELECT id, nome, email, perfil, setor_id, empresa_id FROM usuarios WHERE id = ? AND deletado_em IS NULL', [usuarioKey]);
+        // login recusado no painel do site (/bastidores): só o dono recebe o aviso
+        if (pessoa[0] && usuarioEhDonoDosEfeitosSonoros(pessoa[0])) socket.join(SALA_SEGURANCA_SITE);
         if (pessoa[0] && await usuarioTemModulo(pessoa[0], 'chamados')) { socket.join(SALA_AVALIACOES); socket.join(SALA_WIFI_TROCAS); socket.join(SALA_CHAMADOS_SITE); }
         // dados de marketing obtidos pelo Wi-Fi público: só quem tem a área Marketing
         if (pessoa[0] && await usuarioTemModulo(pessoa[0], 'marketing')) socket.join(SALA_WIFI_MARKETING);
