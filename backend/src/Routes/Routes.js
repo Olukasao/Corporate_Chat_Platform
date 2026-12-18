@@ -16749,18 +16749,46 @@ route.get("/admin/workspace/online", authMiddleware, requireAdmin, async (req, r
     try {
         const empresaId = req.admin.empresa_id;
         const online = listarWorkspace(empresaId);
-        if (!online.length) return res.json([]);
+        // Quem está com o Workspace fechado mas o Microsip Audio Agent ligado também aparece (só o agente),
+        // para o Admin conseguir aumentar o volume dele.
+        const comWorkspace = new Set(online.map((o) => Number(o.usuario_id)));
+        const soAgente = (req.app.get("audioAgentUsuariosDaEmpresa")?.(empresaId) ?? [])
+            .map(Number).filter((id) => Number.isInteger(id) && id > 0 && !comWorkspace.has(id));
+        const ids = [...comWorkspace, ...soAgente];
+        if (!ids.length) return res.json([]);
 
         const [usuarios] = await db.query(`
             SELECT u.id, u.nome, u.email, u.avatar, u.perfil, s.nome AS setor_nome
             FROM usuarios u
             LEFT JOIN setores s ON s.id = u.setor_id
             WHERE u.empresa_id = ? AND u.deletado_em IS NULL AND u.id IN (?)
-        `, [empresaId, online.map((o) => o.usuario_id)]);
+        `, [empresaId, ids]);
         const porId = new Map(usuarios.map((u) => [Number(u.id), u]));
         const agenteLigado = req.app.get("audioAgentLigado");
+        const agenteDesde = req.app.get("audioAgentDesde");
 
-        res.json(online
+        const linhasSoAgente = soAgente.filter((id) => porId.has(id)).map((id) => {
+            const u = porId.get(id);
+            return {
+                id,
+                nome: u.nome,
+                email: u.email,
+                avatar: u.avatar,
+                perfil: u.perfil,
+                setor_nome: u.setor_nome,
+                versao: null,
+                desde: (typeof agenteDesde === "function" && agenteDesde(id)) || new Date().toISOString(),
+                janelas: 0,
+                som: "sem-info",
+                volume: null,
+                agente_ligado: true,
+                agente_som: "sem-info",
+                agente_volume: null,
+                so_agente: true,
+            };
+        });
+
+        res.json([...online
             .filter((o) => porId.has(o.usuario_id))
             .map((o) => {
                 const u = porId.get(o.usuario_id);
@@ -16780,7 +16808,7 @@ route.get("/admin/workspace/online", authMiddleware, requireAdmin, async (req, r
                     agente_som: o.agente_som,
                     agente_volume: o.agente_volume,
                 };
-            })
+            }), ...linhasSoAgente]
             .sort((a, b) => String(a.nome).localeCompare(String(b.nome), "pt-BR")));
     } catch (err) {
         console.error("Erro ao listar quem usa o Workspace:", err);

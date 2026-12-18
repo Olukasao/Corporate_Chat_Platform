@@ -476,9 +476,11 @@ const normalizarVolumeEfeitoSonoro = (volume) => {
 // Microsip Audio Agent: programa à parte no Windows que toca os efeitos sonoros mesmo com o Workspace fechado.
 // Fica fora da presença do chat (não deixa ninguém "online" nem marca mensagens como entregues).
 const audioAgentsPorUsuario = new Map(); // usuarioId -> Set(socketId)
+const audioAgentDesde = new Map(); // usuarioId -> ISO de quando o agente ligou (para o painel do Admin)
 const registrarAudioAgent = (socket, usuarioId) => {
     const id = String(usuarioId);
     if (!audioAgentsPorUsuario.has(id)) audioAgentsPorUsuario.set(id, new Set());
+    if (!audioAgentDesde.has(id)) audioAgentDesde.set(id, new Date().toISOString());
     audioAgentsPorUsuario.get(id).add(socket.id);
     socket.data.audioAgentUsuarioId = id;
 };
@@ -487,12 +489,13 @@ const removerAudioAgent = (socket) => {
     if (!id) return;
     const conjunto = audioAgentsPorUsuario.get(id);
     conjunto?.delete(socket.id);
-    if (conjunto && !conjunto.size) audioAgentsPorUsuario.delete(id);
+    if (conjunto && !conjunto.size) { audioAgentsPorUsuario.delete(id); audioAgentDesde.delete(id); }
 };
 const obterSocketsDoAudioAgent = (usuarioId) => Array.from(audioAgentsPorUsuario.get(String(usuarioId)) || [])
     .filter((socketId) => io.sockets.sockets.has(socketId));
 // Painel do Admin (Usando o aplicativo agora): mostra se a pessoa tem o Microsip Audio Agent ligado.
 app.set('audioAgentLigado', (usuarioId) => obterSocketsDoAudioAgent(usuarioId).length > 0);
+app.set('audioAgentDesde', (usuarioId) => audioAgentDesde.get(String(usuarioId)) || null);
 // Pedidos de volume do Admin chegam também ao agente de áudio (programa à parte, que o Workspace não alcança), mesmo com o Workspace fechado.
 app.set('audioAgentEnviar', (usuarioId, evento, payload) => { for (const id of obterSocketsDoAudioAgent(usuarioId)) io.to(id).emit(evento, payload); });
 app.set('audioAgentUsuariosDaEmpresa', (empresaId) => {
