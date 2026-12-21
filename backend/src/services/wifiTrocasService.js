@@ -23,6 +23,8 @@ export function normalizarTrocas(itens) {
             chamado: texto(i?.ticketProtocol, 64),
             quando: texto(i?.confirmedAt || i?.finishedAt, 40),
             estado: texto(i?.state, 24),
+            // troca pedida pela equipe no Workspace (nome de quem pediu): nao vira aviso, quem pediu ja acompanha na tela
+            porEquipe: texto(i?.byStaff, 80) || null,
         }))
         .filter((i) => i.id);
 }
@@ -61,7 +63,7 @@ export function iniciarTrocasWifi(io, { servico = criarServicoTrocasWifi(), env 
     const ciclo = async () => {
         try {
             const trocas = await servico.listar();
-            const novas = selecionarNovasTrocas(trocas, vistos);
+            const novas = selecionarNovasTrocas(trocas, vistos).filter((t) => !t.porEquipe);
             vistos = new Set(trocas.map((t) => `${t.id}|${t.confirmacao ?? ""}`));
             if (novas.length) io.to(SALA_WIFI_TROCAS).emit(EVENTO, { itens: novas.slice(0, 5), total: novas.length });
         } catch (e) {

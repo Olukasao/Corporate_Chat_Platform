@@ -10,7 +10,7 @@ const lerConfig = (env) => ({
 /** Traduz a resposta da Central para o que o diagnóstico entende. */
 export function normalizarLeitura(corpo) {
     const estado = String(corpo?.estado ?? "");
-    if (estado === "ok") return { estado: "ok", vendor: String(corpo.vendor ?? "").slice(0, 32), model: String(corpo.model ?? "").slice(0, 64), redes: (Array.isArray(corpo.redes) ? corpo.redes : []).map((r) => String(r).slice(0, 8)).slice(0, 2), sessaoOnline: typeof corpo.sessaoOnline === "boolean" ? corpo.sessaoOnline : null };
+    if (estado === "ok") return { estado: "ok", vendor: String(corpo.vendor ?? "").slice(0, 32), model: String(corpo.model ?? "").slice(0, 64), redes: (Array.isArray(corpo.redes) ? corpo.redes : []).map((r) => String(r).slice(0, 8)).slice(0, 2), sessaoOnline: typeof corpo.sessaoOnline === "boolean" ? corpo.sessaoOnline : null, podeTrocar: corpo.podeTrocar === true, nomes: Object.fromEntries(Object.entries(corpo.nomes && typeof corpo.nomes === "object" ? corpo.nomes : {}).filter(([k, v]) => /^(2\.4|5)$/.test(k) && typeof v === "string").map(([k, v]) => [k, v.slice(0, 40)])) };
     if (["inacessivel", "agente_offline", "nao_suportado"].includes(estado)) return { estado };
     return { estado: "nao_consultado" };
 }
