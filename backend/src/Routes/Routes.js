@@ -13,7 +13,7 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import multer from "multer";
 import sharp from "sharp";
-import db from "../db/db.js";
+import db, { filaDoPool } from "../db/db.js";
 import authMiddleware from "../middlewares/middleware.js";
 import { registerDashboardRelayRoute } from "../services/dashboardRelayService.js";
 import { maximoDeDias, montarPayloadRenovado, podeRenovar } from "../services/sessaoRenovacaoService.js";
@@ -5337,7 +5337,9 @@ const anexarGruposAUsuarios = async (usuarios = [], empresaId) => {
     }));
 };
 
-const garantirTabelaMensagensOcultas = async () => {
+let garantirTabelaMensagensOcultasFeita = null; // roda uma vez por processo (antes rodava DDL em toda abertura de conversa)
+const garantirTabelaMensagensOcultas = () => (garantirTabelaMensagensOcultasFeita ??= garantirTabelaMensagensOcultasAgora().catch((e) => { garantirTabelaMensagensOcultasFeita = null; throw e; }));
+const garantirTabelaMensagensOcultasAgora = async () => {
     await db.query(`
         CREATE TABLE IF NOT EXISTS mensagens_ocultas_usuario (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -5353,7 +5355,9 @@ const garantirTabelaMensagensOcultas = async () => {
     `);
 };
 
-const garantirTabelaConversasOcultas = async () => {
+let garantirTabelaConversasOcultasFeita = null; // roda uma vez por processo (antes rodava DDL em toda abertura de conversa)
+const garantirTabelaConversasOcultas = () => (garantirTabelaConversasOcultasFeita ??= garantirTabelaConversasOcultasAgora().catch((e) => { garantirTabelaConversasOcultasFeita = null; throw e; }));
+const garantirTabelaConversasOcultasAgora = async () => {
     await db.query(`
         CREATE TABLE IF NOT EXISTS conversas_ocultas_usuario (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -8079,7 +8083,9 @@ const buscarMensagemRespondida = async ({ mensagemId, conversaDiretaId = null, g
     return rows[0] || null;
 };
 
-const garantirAuditoriaMensagens = async () => {
+let garantirAuditoriaMensagensFeita = null; // roda uma vez por processo (antes rodava DDL em toda abertura de conversa)
+const garantirAuditoriaMensagens = () => (garantirAuditoriaMensagensFeita ??= garantirAuditoriaMensagensAgora().catch((e) => { garantirAuditoriaMensagensFeita = null; throw e; }));
+const garantirAuditoriaMensagensAgora = async () => {
     await db.query(`
         ALTER TABLE mensagens
         ADD COLUMN IF NOT EXISTS deletada_por INT DEFAULT NULL
@@ -12235,17 +12241,16 @@ route.get("/chat/conversa-direta/:usuario_id", authMiddleware, async (req, res) 
             ORDER BY ultimas.criada_em ASC, ultimas.id ASC
         `, paramsMensagens);
 
+        const tConsulta = Date.now() - inicio;
         const temMais = mensagensRows.length > limite;
         const mensagens = temMais ? mensagensRows.slice(1) : mensagensRows;
-        const mensagensComReacoes = await anexarReacoesMensagens(mensagens, userId);
-        const pinnedMessage = await buscarMensagemFixada({
-            tipo: "direta",
-            referenciaId: conversa_id,
-            userId,
-        });
+        const [mensagensComReacoes, pinnedMessage] = await Promise.all([
+            anexarReacoesMensagens(mensagens, userId),
+            buscarMensagemFixada({ tipo: "direta", referenciaId: conversa_id, userId }),
+        ]);
 
         console.log(
-            `[CHAT][direta] usuario=${userId} conversa=${conversa_id} retornou=${mensagens.length} em ${Date.now() - inicio}ms`
+            `[CHAT][direta] usuario=${userId} conversa=${conversa_id} retornou=${mensagens.length} em ${Date.now() - inicio}ms (até a consulta ${tConsulta}ms, fila do banco ${filaDoPool()})`
         );
 
         res.json({
@@ -12511,19 +12516,18 @@ route.get("/chat/grupo/:grupo_id", authMiddleware, async (req, res) => {
             ORDER BY ultimas.criada_em ASC, ultimas.id ASC
         `, paramsMensagens);
 
+        const tConsulta = Date.now() - inicio;
         const temMais = mensagensRows.length > limite;
         const mensagens = temMais ? mensagensRows.slice(1) : mensagensRows;
-        const mensagensComReacoes = await anexarReacoesMensagens(mensagens, userId);
-        const pinnedMessage = await buscarMensagemFixada({
-            tipo: "grupo",
-            referenciaId: grupo_id,
-            userId,
-        });
-
-        await marcarMensagensGrupoComoLidas(grupo_id, userId);
+        // independentes entre si: em paralelo (antes, uma depois da outra)
+        const [mensagensComReacoes, pinnedMessage] = await Promise.all([
+            anexarReacoesMensagens(mensagens, userId),
+            buscarMensagemFixada({ tipo: "grupo", referenciaId: grupo_id, userId }),
+            marcarMensagensGrupoComoLidas(grupo_id, userId),
+        ]);
 
         console.log(
-            `[CHAT][grupo] usuario=${userId} grupo=${grupo_id} retornou=${mensagens.length} em ${Date.now() - inicio}ms`
+            `[CHAT][grupo] usuario=${userId} grupo=${grupo_id} retornou=${mensagens.length} em ${Date.now() - inicio}ms (consulta ${tConsulta}ms, fila do banco ${filaDoPool()})`
         );
 
         res.json({
