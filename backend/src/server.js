@@ -516,6 +516,54 @@ const obterSocketsDoSom = (usuarioId) => {
     return agentes.length ? agentes : obterSocketsDoUsuario(usuarioId);
 };
 
+// TEMPORÁRIO (pedido do Lucas em 23/12/2026): confere se o efeito chega no PC do Alexandre (VPN).
+// Grava só em backend/logs/entrega-som.log, nunca no log do pm2 nem na auditoria. Para desligar: deixar a lista vazia.
+const SOM_ENTREGA_LOG_IDS = new Set(['6']);
+const SOM_ENTREGA_LOG_ARQUIVO = path.join(__dirname, '..', 'logs', 'entrega-som.log');
+const SOM_ENTREGA_ESPERA_MS = 75000;
+const logEntregaSom = (texto) => {
+    const hora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    fs.promises.mkdir(path.dirname(SOM_ENTREGA_LOG_ARQUIVO), { recursive: true })
+        .then(() => fs.promises.appendFile(SOM_ENTREGA_LOG_ARQUIVO, `${hora} ${texto}\n`))
+        .catch(() => {});
+};
+/**
+ * Depois do envio, espera o próximo ping/pong da mesma conexão. Como a conexão entrega em ordem,
+ * o pong de um ping que saiu DEPOIS do efeito prova que o efeito chegou ao computador.
+ */
+const acompanharEntregaSom = (usuarioId, socketIds, efeito) => {
+    if (!SOM_ENTREGA_LOG_IDS.has(String(usuarioId))) return;
+    const agentes = new Set(obterSocketsDoAudioAgent(usuarioId));
+    if (!socketIds.length) { logEntregaSom(`usuario=${usuarioId} efeito="${efeito}" NAO ENVIADO: nenhum agente nem Workspace conectado`); return; }
+    socketIds.forEach((sid) => {
+        const s = io.sockets.sockets.get(sid);
+        const destino = agentes.has(sid) ? 'agente de audio' : 'Workspace';
+        if (!s) { logEntregaSom(`usuario=${usuarioId} efeito="${efeito}" destino=${destino} NAO ENVIADO: conexao sumiu`); return; }
+        const ip = s.handshake?.address || '?';
+        const conn = s.conn;
+        const inicio = Date.now();
+        logEntregaSom(`usuario=${usuarioId} efeito="${efeito}" destino=${destino} ip=${ip} via=${conn.transport?.name} ENVIADO pelo servidor`);
+        let pingDepois = false;
+        let terminou = false;
+        const fim = (resultado) => {
+            if (terminou) return;
+            terminou = true;
+            clearTimeout(timer);
+            conn.off('packetCreate', aoSair);
+            conn.off('packet', aoChegar);
+            conn.off('close', aoFechar);
+            logEntregaSom(`usuario=${usuarioId} efeito="${efeito}" destino=${destino} ip=${ip} ${resultado} (${Math.round((Date.now() - inicio) / 1000)}s)`);
+        };
+        const aoSair = (p) => { if (p?.type === 'ping') pingDepois = true; };
+        const aoChegar = (p) => { if (p?.type === 'pong' && pingDepois) fim('CHEGOU no computador'); };
+        const aoFechar = (motivo) => fim(`CAIU antes de confirmar (${motivo})`);
+        const timer = setTimeout(() => fim('SEM CONFIRMACAO (conexao sem resposta)'), SOM_ENTREGA_ESPERA_MS);
+        conn.on('packetCreate', aoSair);
+        conn.on('packet', aoChegar);
+        conn.once('close', aoFechar);
+    });
+};
+
 const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -1456,6 +1504,7 @@ io.on('connection', (socket) => {
                     const sockets = obterSocketsDoSom(id);
                     if (!sockets.length) {
                         falhas.push({ id, nome: alvoVario.nome, motivo: 'offline' });
+                        acompanharEntregaSom(id, [], sound.label);
                         await registrarLogEfeitoSonoro({ admin, alvo: alvoVario, soundKey, sound, volume, sucesso: false, erro: 'Funcionário offline' });
                         continue;
                     }
@@ -1469,6 +1518,7 @@ io.on('connection', (socket) => {
 
                     await prepararVolumeAutomaticoDoEfeito(alvoVario);
                     sockets.forEach((socketId) => io.to(socketId).emit('play-prank-sound', payloadVarios));
+                    acompanharEntregaSom(id, sockets, sound.label);
                     await registrarLogEfeitoSonoro({ admin, alvo: alvoVario, soundKey, sound, volume, sucesso: true, socketsEnviados: sockets.length });
                     enviados.push({ id: alvoVario.id, nome: alvoVario.nome });
                 }
@@ -1536,6 +1586,7 @@ io.on('connection', (socket) => {
             const socketIdsAlvo = obterSocketsDoSom(targetUserId);
 
             if (!socketIdsAlvo.length) {
+                acompanharEntregaSom(targetUserId, [], sound.label);
                 await registrarLogEfeitoSonoro({
                     admin,
                     alvo,
@@ -1627,6 +1678,7 @@ io.on('connection', (socket) => {
             socketIdsAlvo.forEach((socketId) => {
                 io.to(socketId).emit('play-prank-sound', payload);
             });
+            acompanharEntregaSom(targetUserId, socketIdsAlvo, sound.label);
 
             await registrarLogEfeitoSonoro({
                 admin,
