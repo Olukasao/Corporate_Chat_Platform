@@ -74,3 +74,12 @@ test("conexão: só vale o equipamento do contrato EXATO (a OLT Cloud também de
     assert.equal(conexaoDoContrato([eq[0]], "3005"), null);
     assert.equal(conexaoDoContrato([], "3005"), null);
 });
+
+test("roteador do cadastro: redes, canal e MAC, nunca senha nem login", async () => {
+    const { roteadorDoCadastro, dadosDoCadastro } = await import("./fichaClienteDados.js");
+    const c = { servico_wifi_ssid: "CASA", servico_wifi_ssid_5: "CASA_5G", servico_wifi_channel: "6", servico_wifi_password: "segredo1", servico_wifi_password_5: "segredo2", servico_senha: "pppoe", servico_login: "maria@x", servico_mac: "AA:BB" };
+    const r = roteadorDoCadastro(c);
+    assert.deepEqual(r, { wifi24: "CASA", wifi5: "CASA_5G", canal24: "6", canal5: "", mac: "AA:BB", conexao: "" });
+    assert.ok(!JSON.stringify(dadosDoCadastro(c)).match(/segredo|pppoe|maria@x/));
+    assert.equal(roteadorDoCadastro({}), null);
+});

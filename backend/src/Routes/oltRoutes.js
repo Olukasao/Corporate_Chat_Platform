@@ -16,6 +16,7 @@ import { sincronizarAlertasIgnorados } from "../services/iaAdminService.js";
 import { searchCustomers } from "../services/sgpCustomerService.js";
 import { buscarOnus, fichaDaOnu, obterSaudeBase } from "../services/oltSaudeService.js";
 import { buscarEndereco, obterMapaRede, obterQuedasAoVivo } from "../services/oltMapaService.js";
+import { quedasMassaAtivas } from "../services/oltQuedaMassaService.js";
 
 // Incidentes de rede (OLT Cloud), somente leitura. Quem já tem acesso aos diagnósticos de rede (NOC) vê a tela.
 const router = Router();
@@ -204,6 +205,12 @@ router.get("/integrations/olt/mapa/quedas", authMiddleware, exigirPermissao, asy
     } catch (erro) {
         return responderErro(res, erro);
     }
+});
+
+// Quedas em massa por caixa (CTO) ou bairro abertas agora (o monitor atualiza a cada 30 s; aqui só lê).
+router.get("/integrations/olt/quedas-massa", authMiddleware, exigirPermissao, (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    return res.json({ configurada: oltCloudConfigurada(), quedas: quedasMassaAtivas() });
 });
 
 // Viabilidade: endereço digitado -> coordenadas (consulta externa só quando a pessoa busca).

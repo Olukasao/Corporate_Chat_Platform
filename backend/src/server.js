@@ -36,6 +36,7 @@ import { iniciarLembretesCalendario, registrarSocketCalendario } from './Routes/
 import { iniciarMonitorOlt, oltCloudConfigurada } from './services/oltCloudService.js';
 import { iniciarAquecimentoAnalises } from './services/oltInsightsService.js';
 import { iniciarMonitorNaoAutorizadas } from './services/oltNaoAutorizadasService.js';
+import { processarAfetados } from './services/oltQuedaMassaService.js';
 import { usuarioPodeVerRedeOlt } from './Routes/oltRoutes.js';
 import { dashboardRelay } from './services/dashboardRelayService.js';
 import { registrarWorkspace, registrarSom, removerWorkspace } from './services/workspacePresenceService.js';
@@ -412,6 +413,13 @@ if (!AMBIENTE_TESTE) iniciarAquecimentoAnalises();
 // ONUs instaladas esperando autorização na OLT: avisa quem acompanha a rede quando aparece uma nova.
 if (!AMBIENTE_TESTE && oltCloudConfigurada()) iniciarMonitorNaoAutorizadas({ aoSurgir: (novas) => io.to('olt_watchers').emit('olt_onu_nao_autorizada', { itens: novas.slice(0, 5), total: novas.length }) });
 iniciarMonitorOlt({
+    // Queda em massa por caixa/bairro: aviso com mapa no Workspace e cartão de instabilidade no site (só no chat de produção).
+    aoAfetados: (brutos) => processarAfetados(brutos, {
+        enviarSite: !AMBIENTE_TESTE,
+        aoSurgir: (q) => io.to('olt_watchers').emit('olt_queda_massa_nova', q),
+        aoNormalizar: (q) => io.to('olt_watchers').emit('olt_queda_massa_normalizada', q),
+        aoMudar: (quedas) => io.to('olt_watchers').emit('olt_quedas_massa', { quedas }),
+    }),
     aoEventoMassa: (p) => io.to('olt_watchers').emit('olt_evento_massa', {
         semEnergia: p.semEnergia, loss: p.loss, aumento: p.aumento, olts: p.porOlt.slice(0, 3).map((o) => o.olt),
     }),
@@ -520,7 +528,7 @@ const obterSocketsDoSom = (usuarioId) => {
 // Grava só em backend/logs/entrega-som.log, nunca no log do pm2 nem na auditoria. Para desligar: deixar a lista vazia.
 const SOM_ENTREGA_LOG_IDS = new Set(['6']);
 const SOM_ENTREGA_LOG_ARQUIVO = path.join(__dirname, '..', 'logs', 'entrega-som.log');
-const SOM_ENTREGA_ESPERA_MS = 75000;
+const SOM_ENTREGA_ESPERA_MS = 75 * 1000;
 const logEntregaSom = (texto) => {
     const hora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
     fs.promises.mkdir(path.dirname(SOM_ENTREGA_LOG_ARQUIVO), { recursive: true })

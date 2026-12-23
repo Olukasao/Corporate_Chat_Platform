@@ -186,3 +186,36 @@ test("ficha pelo contrato: contrato inválido é recusado e contrato sem dados n
     await assert.rejects(() => s.porContrato(1, "abc"), /inválido/);
     assert.equal((await s.porContrato(1, "999")).encontrado, false);
 });
+
+test("busca da ficha: o que foi digitado vira contrato, CPF/CNPJ ou telefone", async () => {
+    const { camposDaBusca } = await import("./clienteLigacaoService.js");
+    assert.deepEqual(camposDaBusca("3005"), [{ contrato: "3005" }]);
+    assert.deepEqual(camposDaBusca("003005"), [{ contrato: "3005" }]);
+    assert.deepEqual(camposDaBusca("123.456.789-09"), [{ cpfcnpj: "12345678909" }, { telefone: "12345678909" }]);
+    assert.deepEqual(camposDaBusca("12.345.678/0001-90"), [{ cpfcnpj: "12345678000190" }]);
+    assert.deepEqual(camposDaBusca("(11) 4444-5555"), [{ telefone: "1144445555" }]);
+    assert.deepEqual(camposDaBusca("+55 11 98888-7777"), [{ telefone: "11988887777" }]);
+    for (const nada of ["", "Maria", "0", "123456789", "1".repeat(15)]) assert.deepEqual(camposDaBusca(nada), []);
+});
+
+test("busca da ficha: CPF sem resultado tenta telefone, e telefone só vale se estiver no cadastro", async () => {
+    const pedidos = [];
+    const sgp = sgpBase({
+        consultarContratosUra: async (campos) => {
+            pedidos.push(Object.keys(campos)[0]);
+            if (campos.cpfcnpj) return [];
+            return [
+                { contratoId: 10, razaoSocial: "Maria", contratoStatusDisplay: "Ativo", endereco_bairro: "Centro", cpfCnpj: "12345678909", telefones: ["11988887777"] },
+                { contratoId: 11, razaoSocial: "Outra", contratoStatusDisplay: "Ativo", telefones: ["11900001111"] },
+            ];
+        },
+    });
+    const s = criarServicoClienteLigacao({ sgp, avaliacoes, banco: banco() });
+    const r = await s.buscar(1, "11988887777");
+    assert.deepEqual(pedidos, ["cpfcnpj", "telefone"]);
+    assert.equal(r.por, "telefone");
+    assert.deepEqual(r.itens.map((i) => i.contrato), ["10"]);
+    assert.equal(r.itens[0].nome, "Maria");
+    assert.equal(r.itens[0].documento, "•••.456.789-••", "documento vem mascarado");
+    await assert.rejects(() => s.buscar(1, "Maria"), /contrato, o CPF/);
+});

@@ -60,7 +60,24 @@ export function dadosDoCadastro(c = {}) {
         contatos,
         etiquetas: lista(c.tags).map(item).filter(Boolean),
         anotacoes: lista(c.anotacoes).map(item).filter(Boolean).map((t) => t.slice(0, 240)).slice(0, 5),
+        roteador: roteadorDoCadastro(c),
     };
+}
+
+/**
+ * Roteador como está no cadastro do SGP: nome das redes, canal e MAC. NUNCA a senha do Wi-Fi
+ * nem login/senha da conexão (servico_wifi_password*, servico_senha, servico_login ficam de fora).
+ */
+export function roteadorDoCadastro(c = {}) {
+    const r = {
+        wifi24: texto(c.servico_wifi_ssid),
+        wifi5: texto(c.servico_wifi_ssid_5),
+        canal24: texto(c.servico_wifi_channel),
+        canal5: texto(c.servico_wifi_channel_5),
+        mac: texto(c.servico_mac) || texto(c.servico_mac2),
+        conexao: texto(c.servico_tipo_conexao),
+    };
+    return Object.values(r).some(Boolean) ? r : null;
 }
 
 /** Histórico dos chamados: reincidência, tempo médio de resolução, assunto mais comum e visita marcada. */

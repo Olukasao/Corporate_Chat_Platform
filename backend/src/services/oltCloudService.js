@@ -358,6 +358,9 @@ export const enriquecerComContratos = async (incidentes) => {
 
 // ---- panorama: quantos clientes estão afetados AGORA (evento regional de energia, LOSS), por OLT e por PON ----
 const TTL_PANORAMA_MS = 25_000;
+let ultimosAfetadosBrutos = [];
+/** Quem estava fora (sem energia / LOSS) na última leitura do panorama, como veio da OLT Cloud. */
+export const afetadosDoUltimoPanorama = () => ultimosAfetadosBrutos;
 let cachePanorama = { ate: 0, valor: null, pendente: null };
 const contar = async (filtros) => {
     const r = await get(`/api/v2/ftth/equipment/list?${parametros({ ...filtros, page_size: 1 })}`);
@@ -399,6 +402,7 @@ export const obterPanorama = async ({ forcar = false } = {}) => {
             todasAsPaginas(base, { status: "Sem Energia" }, ["data", "equipment", "items", "results"], 1000),
             todasAsPaginas(base, { status: "LOSS" }, ["data", "equipment", "items", "results"], 1000),
         ]);
+        ultimosAfetadosBrutos = [...semEnergia, ...loss];
         const { porOlt, pons } = resumirEquipamentos(semEnergia, loss);
         const valor = {
             atualizadoEm: new Date().toISOString(),
@@ -440,7 +444,7 @@ export const desfechoDoIncidente = (alerta, agora = Date.now()) => {
     return { fim: new Date(fim).toISOString(), duracaoMs: Math.max(0, fim - inicio) };
 };
 
-export const iniciarMonitorOlt = ({ aoSurgir, aoEventoMassa, aoNormalizar, intervaloMs = 30_000 } = {}) => {
+export const iniciarMonitorOlt = ({ aoSurgir, aoEventoMassa, aoNormalizar, aoAfetados, intervaloMs = 30_000 } = {}) => {
     if (temporizador || !oltCloudConfigurada()) return;
     const ciclo = async () => {
         try {
@@ -465,10 +469,12 @@ export const iniciarMonitorOlt = ({ aoSurgir, aoEventoMassa, aoNormalizar, inter
             for (const id of [...conhecidos.keys()]) if (!atuais.has(id)) conhecidos.delete(id);
             primeiraLeitura = false;
             // Evento regional (ex.: falta de energia): o total de clientes afetados salta entre uma leitura e outra.
-            if (aoEventoMassa) {
+            if (aoEventoMassa || aoAfetados) {
                 const p = await obterPanorama({ forcar: true });
+                // Lista de quem está fora (sem energia / LOSS), para o detector de queda por caixa e bairro.
+                try { aoAfetados?.(ultimosAfetadosBrutos); } catch (erro) { console.warn("[OLT] Quedas em massa:", erro?.message); }
                 const afetados = p.semEnergia + p.loss;
-                if (ultimoTotalAfetado !== null && afetados - ultimoTotalAfetado >= SALTO_MASSA && Date.now() - ultimoAvisoMassa > ESPERA_MASSA_MS) {
+                if (aoEventoMassa && ultimoTotalAfetado !== null && afetados - ultimoTotalAfetado >= SALTO_MASSA && Date.now() - ultimoAvisoMassa > ESPERA_MASSA_MS) {
                     ultimoAvisoMassa = Date.now();
                     aoEventoMassa({ ...p, aumento: afetados - ultimoTotalAfetado });
                 }

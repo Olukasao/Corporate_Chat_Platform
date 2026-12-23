@@ -2,7 +2,7 @@
 // chamados e a última avaliação. O SGP que usamos consulta por contrato/CPF; a ligação número -> contrato vem de:
 //  1) vínculos já aprendidos (tabela telefone_cliente, criada na primeira vez que alguém vincula);
 //  2) uma tentativa no SGP por celular/telefone, aceita SÓ se o telefone do cadastro bater com o número.
-import { analisarChamados, conexaoDoContrato, dadosDoCadastro, mediaDeAvaliacoes } from "./fichaClienteDados.js";
+import { analisarChamados, conexaoDoContrato, dadosDoCadastro, mascararDocumento, mediaDeAvaliacoes } from "./fichaClienteDados.js";
 import { equipamentosDoContrato, oltCloudConfigurada } from "./oltCloudService.js";
 import db from "../db/db.js";
 import { consultarContratosUra, getCustomerDetails, listarOcorrenciasUra } from "./sgpCustomerService.js";
@@ -87,6 +87,22 @@ const resumoOcorrencia = (o) => ({
     encerradoEm: String(o.data_finalizacao ?? ""),
     assunto: String(o.conteudo ?? "").replace(/\s+/g, " ").trim().slice(0, 140),
 });
+
+/**
+ * O que buscar no SGP a partir do que a pessoa digitou. Puro, para teste.
+ * Até 8 dígitos = contrato; 14 = CNPJ; 11 = CPF ou celular com DDD (tenta os dois); 10 = telefone com DDD;
+ * 12/13 começando com 55 = telefone com código do país.
+ */
+export function camposDaBusca(consulta) {
+    const d = String(consulta ?? "").replace(/\D/g, "");
+    if (!d || d.length > 14) return [];
+    if (d.length <= 8) return Number(d) > 0 ? [{ contrato: String(Number(d)) }] : [];
+    if (d.length === 14) return [{ cpfcnpj: d }];
+    if (d.length === 11) return [{ cpfcnpj: d }, { telefone: d }];
+    if (d.length === 10) return [{ telefone: d }];
+    if ((d.length === 12 || d.length === 13) && d.startsWith("55")) return [{ telefone: d.slice(2) }];
+    return [];
+}
 
 export function criarServicoClienteLigacao({
     sgp = { consultarContratosUra, getCustomerDetails, listarOcorrenciasUra },
@@ -197,6 +213,45 @@ export function criarServicoClienteLigacao({
             const resumo = await resumoDoCliente([alvo]);
             if (!resumo.nome && !resumo.plano) return guardar(chave, { valido: true, encontrado: false }, SEM_CACHE_MS);
             return guardar(chave, { valido: true, encontrado: true, origem: "contrato", cliente: resumo }, CACHE_MS);
+        },
+
+        /**
+         * Busca para abrir a ficha em 1 clique: contrato, CPF/CNPJ ou telefone (o SGP não busca por nome).
+         * Devolve só o necessário para escolher (nome, situação, bairro, documento mascarado).
+         */
+        async buscar(empresaId, consulta) {
+            const tentativas = camposDaBusca(consulta);
+            if (!tentativas.length) { const e = new Error("Digite o contrato, o CPF/CNPJ ou o telefone com DDD."); e.status = 400; throw e; }
+            const chave = `${empresaId}:busca:${tentativas.map((t) => JSON.stringify(t)).join("|")}`;
+            const guardado = lembrar(chave);
+            if (guardado) return guardado;
+            for (const campos of tentativas) {
+                let lista = [];
+                try { lista = await sgp.consultarContratosUra(campos); } catch { continue; }
+                // Telefone: só vale contrato cujo cadastro tem mesmo esse número (o SGP às vezes devolve parecidos).
+                if (campos.telefone) lista = lista.filter((c) => telefonesDoContrato(c).some((t) => mesmoTelefone(t, campos.telefone)));
+                const vistos = new Set();
+                const itens = [];
+                for (const c of lista) {
+                    const d = descreverContrato(c);
+                    if (!d.id || vistos.has(d.id)) continue;
+                    vistos.add(d.id);
+                    itens.push({
+                        contrato: d.id,
+                        nome: String(c.razaoSocial ?? "").trim(),
+                        situacao: d.situacao,
+                        ativo: d.ativo,
+                        bairro: String(c.endereco_bairro ?? "").trim(),
+                        cidade: String(c.endereco_cidade ?? "").trim(),
+                        documento: mascararDocumento(c.cpfCnpj ?? c.cpfcnpj),
+                    });
+                }
+                if (itens.length) {
+                    itens.sort((x, y) => Number(y.ativo) - Number(x.ativo));
+                    return guardar(chave, { por: Object.keys(campos)[0], itens: itens.slice(0, 10) }, CACHE_MS);
+                }
+            }
+            return guardar(chave, { por: null, itens: [] }, CACHE_MS);
         },
 
         /** Liga o número a um contrato (e lembra para as próximas ligações). Confere que o contrato existe no SGP. */

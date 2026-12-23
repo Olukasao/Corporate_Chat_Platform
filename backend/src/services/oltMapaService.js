@@ -146,6 +146,10 @@ const ctosSemEsperar = () => {
     return ctosGuardadas;
 };
 
+/** Para o detector de queda em massa: coordenadas/bairro por contrato e CTOs já guardadas (nunca espera a OLT Cloud). */
+export const coordenadasGuardadas = () => carregar();
+export const ctosGuardadasAgora = () => ctosSemEsperar();
+
 // ---- mapa ----
 const temContrato = (c) => /^\d+$/.test(c);
 const PESO = { critico: 6, loss: 5, semEnergia: 4, baixo: 3, alto: 2, sem_leitura: 1, bom: 0 };

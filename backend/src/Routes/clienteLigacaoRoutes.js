@@ -6,12 +6,21 @@ import { criarServicoDiagnostico } from "../services/diagnosticoClienteService.j
 import { criarServicoRisco } from "../services/riscoCancelamentoService.js";
 import { estabilidadeDoContrato } from "../services/oltInsightsService.js";
 import { servicoRoteadorStaff } from "../services/roteadorStaffService.js";
+import { usuarioTemModulo } from "../services/funcoesService.js";
+
+/** Módulos de quem atende cliente: qualquer um deles libera a busca da ficha. */
+export const MODULOS_BUSCA_CLIENTE = ["chamados", "atendimento", "rede", "agenda", "cobranca", "contratacoes", "roteador"];
+const podeBuscarPadrao = async (usuario) => {
+    for (const m of MODULOS_BUSCA_CLIENTE) if (await usuarioTemModulo(usuario, m)) return true;
+    return false;
+};
 
 export function criarRotasClienteLigacao({
     auth = authMiddleware,
     servico = criarServicoClienteLigacao(),
     diagnostico = criarServicoDiagnostico({ ligacao: servico, olt: { estabilidadeDoContrato }, roteador: servicoRoteadorStaff }),
     risco = criarServicoRisco({ diagnostico }),
+    podeBuscar = podeBuscarPadrao,
 } = {}) {
     const router = Router();
     router.use(auth);
@@ -26,6 +35,15 @@ export function criarRotasClienteLigacao({
             res.setHeader("Cache-Control", "no-store");
             res.json(await servico.porTelefone(req.user.empresa_id, String(req.query.numero || ""), req.query.ddd ? String(req.query.ddd) : null));
         } catch (e) { falha(res, e, "Não foi possível consultar o cliente agora."); }
+    });
+
+    // Ficha do cliente em 1 clique (busca por contrato, CPF/CNPJ ou telefone): só para quem atende cliente.
+    router.get("/busca", async (req, res) => {
+        try {
+            res.setHeader("Cache-Control", "no-store");
+            if (!(await podeBuscar(req.user))) return res.status(403).json({ error: "Sua função não tem acesso à busca de clientes." });
+            res.json(await servico.buscar(req.user.empresa_id, String(req.query.q || "").slice(0, 40)));
+        } catch (e) { falha(res, e, "Não foi possível buscar o cliente agora."); }
     });
 
     router.get("/contrato/:contrato", async (req, res) => {
