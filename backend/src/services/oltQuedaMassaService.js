@@ -99,6 +99,7 @@ export const maiorRajada = (tempos, janelaMs) => {
     return melhor;
 };
 
+const mediana = (v) => { const o = [...v].sort((a, b) => a - b); return o[Math.floor(o.length / 2)]; };
 const nomeCto = (indice, chave) => indice.infoCto.get(chave)?.[2] || "sem nome";
 
 /**
@@ -195,7 +196,8 @@ export const descreverQueda = (q, { afetados, indice }) => {
         leitura: semEnergia >= 0.7 * q.membros.size ? "energia" : loss >= 0.7 * q.membros.size ? "fibra" : "misto",
         pon: ponTop && ponN >= 0.7 * q.membros.size ? { olt, slotPon: [slot, pon].filter(Boolean).join("/") } : null,
         cto: cto ? [cto[0], cto[1], cto[2]] : null,
-        centro: pontos.length ? [lats.reduce((s, v) => s + v, 0) / lats.length, lngs.reduce((s, v) => s + v, 0) / lngs.length] : cto ? [cto[0], cto[1]] : null,
+        // Mediana (não média): um cadastro com coordenada errada não arrasta o centro para longe.
+        centro: pontos.length ? [mediana(lats), mediana(lngs)] : cto ? [cto[0], cto[1]] : null,
         pontos,
     };
 };
