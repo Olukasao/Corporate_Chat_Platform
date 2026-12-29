@@ -121,7 +121,7 @@ export const ponsParaAvisar = (pons, agora = Date.now(), minimo = 2) => pons
 const lerToken = () => { try { return fs.readFileSync(ARQUIVO_TOKEN, "utf8").trim(); } catch { return ""; } };
 export const zabbixConfigurado = () => lerToken() !== "";
 
-async function consultar(metodo, params) {
+export async function consultar(metodo, params) {
     if (!/^[a-z]+\.get$/.test(metodo)) throw new Error("Só consultas são permitidas no Zabbix.");
     const r = await fetch(`${URL_GRAFANA}/api/datasources/uid/${FONTE}/resources/zabbix-api`, {
         method: "POST", signal: AbortSignal.timeout(30_000),
