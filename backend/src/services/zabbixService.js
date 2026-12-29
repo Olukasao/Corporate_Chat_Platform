@@ -95,16 +95,28 @@ export const ponsComProblema = (gatilhos) => {
     const mapa = new Map();
     for (const g of gatilhos) {
         if (String(g.value) !== "1") continue; // só problema ativo agora
-        const olt = EQUIPAMENTOS[g.hosts?.[0]?.name]?.olt, texto = String(g.description ?? "");
+        const equipamento = g.hosts?.[0]?.name, { olt, pop } = EQUIPAMENTOS[equipamento] ?? {}, texto = String(g.description ?? "");
         const m = /\b0\/(\d+)\/(\d+)\b/.exec(texto);
         const tipo = /Porta PON .* Down/i.test(texto) ? "fora" : /GPON .*Taxa de Erros/i.test(texto) ? "erros" : "";
         if (!olt || !m || !tipo) continue;
         const chave = `${olt}|${m[1]}|${m[2]}`;
         if (mapa.get(chave)?.tipo === "fora") continue;
-        mapa.set(chave, { olt, slot: m[1], pon: m[2], tipo, desde: new Date(Number(g.lastchange) * 1000).toISOString() });
+        mapa.set(chave, { equipamento, pop, olt, slot: m[1], pon: m[2], tipo, desde: new Date(Number(g.lastchange) * 1000).toISOString() });
     }
     return [...mapa.values()];
 };
+
+/** Quantos clientes estavam online na hora que antecedeu a queda (null = sem leitura no período). Puro. */
+export const clientesAntesDaQueda = (leituras, desde) => {
+    const fim = Date.parse(desde);
+    const v = leituras.filter((l) => { const t = Number(l.clock) * 1000; return t < fim && fim - t <= HORA; }).map((l) => Number(l.value)).filter(Number.isFinite);
+    return v.length ? Math.max(...v) : null;
+};
+/** PONs fora que valem aviso: queda recente e com clientes (porta vazia ou parada há dias não avisa). Puro. */
+export const ponsParaAvisar = (pons, agora = Date.now(), minimo = 2) => pons
+    .filter((p) => p.tipo === "fora" && agora - Date.parse(p.desde) <= 7 * DIA && (p.clientes == null || p.clientes >= minimo))
+    .map(({ pop, olt, slot, pon, desde, clientes }) => ({ pop, olt, slot, pon, desde, clientes: clientes ?? null }))
+    .sort((a, b) => (b.clientes ?? 0) - (a.clientes ?? 0) || a.olt.localeCompare(b.olt) || a.slot - b.slot || a.pon - b.pon);
 
 const lerToken = () => { try { return fs.readFileSync(ARQUIVO_TOKEN, "utf8").trim(); } catch { return ""; } };
 export const zabbixConfigurado = () => lerToken() !== "";
@@ -137,6 +149,25 @@ async function renovarBase() {
     baseEm = Date.now();
 }
 
+const clientesPorQueda = new Map(); // "olt|slot|pon|desde" -> clientes online antes de cair
+async function contarClientes(pons) {
+    const chaveDe = (p) => `${p.olt}|${p.slot}|${p.pon}|${p.desde}`;
+    const recentes = pons.filter((p) => p.tipo === "fora" && Date.now() - Date.parse(p.desde) <= 7 * DIA);
+    for (const k of clientesPorQueda.keys()) if (!recentes.some((p) => chaveDe(p) === k)) clientesPorQueda.delete(k);
+    for (const p of recentes) {
+        if (clientesPorQueda.has(chaveDe(p))) continue;
+        const [item] = await consultar("item.get", { output: ["value_type"], filter: { name: `[ GPON 0/${p.slot}/${p.pon} ] ONTs On-Line` }, host: p.equipamento });
+        const fim = Math.floor(Date.parse(p.desde) / 1000);
+        const leituras = item ? await consultar("history.get", { output: ["clock", "value"], itemids: item.itemid, history: Number(item.value_type), time_from: fim - 3600, time_till: fim }) : [];
+        clientesPorQueda.set(chaveDe(p), clientesAntesDaQueda(leituras, p.desde));
+    }
+    return pons.map((p) => (clientesPorQueda.has(chaveDe(p)) ? { ...p, clientes: clientesPorQueda.get(chaveDe(p)) } : p));
+}
+
+let ponsFora = null; // null = ainda não leu
+/** PONs fora agora, para quem acabou de entrar. null = sem leitura em dia (a tela não muda nada). */
+export const ponsForaAgora = (agora = Date.now()) => (ponsFora && agora - Date.parse(situacao.atualizadoEm) < 10 * MIN ? ponsFora : null);
+
 let situacao = { atualizadoEm: null, pops: [], pons: [] };
 let estado = {};
 const guardarEstado = () => { try { fs.writeFileSync(ARQUIVO_ESTADO, JSON.stringify(estado), { mode: 0o600 }); } catch (e) { console.error("[zabbix] estado:", e?.message); } };
@@ -147,7 +178,7 @@ export const situacaoZabbix = (agora = Date.now()) => {
     return { configurado: zabbixConfigurado(), atualizadoEm: situacao.atualizadoEm, pops: emDia ? situacao.pops : [], pons: emDia ? situacao.pons : [] };
 };
 
-export async function cicloZabbix({ aoAquecer, aoNormalizar } = {}) {
+export async function cicloZabbix({ aoAquecer, aoNormalizar, aoMudarPons } = {}) {
     if (Date.now() - baseEm > 6 * HORA) await renovarBase();
     const [leituras, gatilhos] = await Promise.all([
         consultar("item.get", { output: ["lastvalue", "lastclock"], itemids: sensores.map((s) => s.itemid) }),
@@ -159,7 +190,12 @@ export async function cicloZabbix({ aoAquecer, aoNormalizar } = {}) {
     const r = avaliarAlertas(pops, estado);
     estado = r.estado;
     guardarEstado();
-    situacao = { atualizadoEm: new Date().toISOString(), pops: pops.map((p) => ({ ...p, nivel: estado[p.pop]?.nivel ?? null })), pons: ponsComProblema(gatilhos) };
+    let pons = ponsComProblema(gatilhos);
+    // Sem a contagem o aviso ainda vale: sai sem o número de clientes.
+    try { pons = await contarClientes(pons); } catch (e) { console.warn("[zabbix] clientes da PON:", e?.message); }
+    situacao = { atualizadoEm: new Date().toISOString(), pops: pops.map((p) => ({ ...p, nivel: estado[p.pop]?.nivel ?? null })), pons: pons.map(({ equipamento, ...p }) => p) };
+    const fora = ponsParaAvisar(pons);
+    if (JSON.stringify(fora) !== JSON.stringify(ponsFora)) { ponsFora = fora; aoMudarPons?.(fora); }
     r.surgiu.forEach((x) => aoAquecer?.(x));
     r.normalizou.forEach((x) => aoNormalizar?.(x));
     return situacao;

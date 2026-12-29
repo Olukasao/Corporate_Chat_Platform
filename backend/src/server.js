@@ -38,7 +38,7 @@ import { iniciarAquecimentoAnalises } from './services/oltInsightsService.js';
 import { iniciarMonitorNaoAutorizadas } from './services/oltNaoAutorizadasService.js';
 import { processarAfetados } from './services/oltQuedaMassaService.js';
 import { usuarioPodeVerRedeOlt } from './Routes/oltRoutes.js';
-import { iniciarMonitorZabbix } from './services/zabbixService.js';
+import { iniciarMonitorZabbix, ponsForaAgora } from './services/zabbixService.js';
 import { registrarMonitoramento } from './Routes/monitoramentoRoutes.js';
 import { dashboardRelay } from './services/dashboardRelayService.js';
 import { registrarWorkspace, registrarSom, removerWorkspace } from './services/workspacePresenceService.js';
@@ -440,6 +440,7 @@ iniciarMonitorOlt({
 if (!AMBIENTE_TESTE) iniciarMonitorZabbix({
     aoAquecer: (p) => io.to('olt_watchers').emit('pop_temperatura', p),
     aoNormalizar: (p) => io.to('olt_watchers').emit('pop_temperatura_normal', p),
+    aoMudarPons: (pons) => io.to('olt_watchers').emit('pons_fora', { pons }),
 });
 
 // Contratações pendentes do site (eventos contratacoes:resumo e contratacoes:novo).
@@ -1925,7 +1926,11 @@ io.on('connection', (socket) => {
     socket.on('olt_watch', async () => {
         try {
             const usuario = await autenticarSocketUsuario(socket);
-            if (await usuarioPodeVerRedeOlt(usuario)) socket.join('olt_watchers');
+            if (!(await usuarioPodeVerRedeOlt(usuario))) return;
+            socket.join('olt_watchers');
+            // Quem abre o Workspace depois da queda também fica sabendo.
+            const pons = ponsForaAgora();
+            if (pons) socket.emit('pons_fora', { pons });
         } catch { /* sem permissão ou sessão inválida: não entra */ }
     });
 

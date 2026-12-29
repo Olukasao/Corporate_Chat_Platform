@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { avaliarAlertas, montarBase, ponsComProblema, sensorDeAmbiente, situacaoDosPops } from "../src/services/zabbixService.js";
+import { avaliarAlertas, clientesAntesDaQueda, ponsParaAvisar, montarBase, ponsComProblema, sensorDeAmbiente, situacaoDosPops } from "../src/services/zabbixService.js";
 
 const MIN = 60_000, HORA = 60 * MIN, AGORA = Date.parse("2026-12-24T06:30:00Z");
 const tendencia = (itemid, v, dias = 14) => Array.from({ length: dias * 24 }, (_, k) => ({ itemid, clock: String((AGORA - (k + 1) * HORA) / 1000), value_avg: String(v) }));
@@ -48,4 +48,14 @@ test("PONs com problema usam o nome da OLT Cloud; fora vale mais que erros", () 
         g("OLT_Huawei_PV_02", "OLT_Huawei_PV_02 - Porta PON 0/1/0 Down", "0"),
         g("SW_CORE_40G_DAS", "Porta PON 0/1/1 Down"),
     ]).map((p) => [p.olt, p.slot, p.pon, p.tipo]), [["GPON-OLT-MRT-001", "3", "13", "fora"], ["GPON-OLT-PV-001", "4", "0", "erros"]]);
+});
+
+test("clientes antes da queda: maior leitura da última hora, sem contar o depois", () => {
+    const desde = "2026-12-29T11:59:00.000Z", l = (iso, v) => ({ clock: String(Date.parse(iso) / 1000), value: String(v) });
+    assert.equal(clientesAntesDaQueda([l("2026-12-29T09:00:00Z", 50), l("2026-12-29T11:50:00Z", 20), l("2026-12-29T11:58:00Z", 7), l("2026-12-29T12:02:00Z", 99)], desde), 20);
+    assert.equal(clientesAntesDaQueda([], desde), null);
+});
+test("só avisa PON fora recente e com clientes; sem contagem avisa mesmo assim", () => {
+    const agora = Date.parse("2026-12-29T13:00:00Z"), p = (pon, clientes, desde = "2026-12-29T11:59:00.000Z", tipo = "fora") => ({ equipamento: "x", pop: "FMO", olt: "O", slot: "3", pon, tipo, desde, clientes });
+    assert.deepEqual(ponsParaAvisar([p("13", 2), p("14", 20), p("1", 0), p("2", 1), p("3", 30, "2026-08-31T20:14:00.000Z"), p("4", 30, undefined, "erros"), p("5")], agora).map((x) => [x.pon, x.clientes]), [["14", 20], ["13", 2], ["5", null]]);
 });
