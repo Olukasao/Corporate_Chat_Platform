@@ -38,6 +38,7 @@ import { iniciarAquecimentoAnalises } from './services/oltInsightsService.js';
 import { iniciarMonitorNaoAutorizadas } from './services/oltNaoAutorizadasService.js';
 import { processarAfetados } from './services/oltQuedaMassaService.js';
 import { usuarioPodeVerRedeOlt } from './Routes/oltRoutes.js';
+import { iniciarMonitorZabbix } from './services/zabbixService.js';
 import { dashboardRelay } from './services/dashboardRelayService.js';
 import { registrarWorkspace, registrarSom, removerWorkspace } from './services/workspacePresenceService.js';
 import { agendarPresenca as agendarPresencaEscritorio, avisarVisita as avisarVisitaEscritorio, definirFonteOnline, iniciarEscritorio } from './services/escritorioService.js';
@@ -431,6 +432,12 @@ iniciarMonitorOlt({
         id: i.id, tipo: i.tipo, olt: i.olt, pon: i.pon, slotPon: i.slotPon, cto: i.cto,
         dispositivosAtivos: i.dispositivosAtivos, totalDispositivos: i.totalDispositivos, inicio: i.inicio,
     }),
+});
+
+// Temperatura dos POPs (Zabbix, pelo Grafana): avisa quem acompanha a rede quando um POP esquenta além do normal. Desligado sem ~/.grafana-token.
+if (!AMBIENTE_TESTE) iniciarMonitorZabbix({
+    aoAquecer: (p) => io.to('olt_watchers').emit('pop_temperatura', p),
+    aoNormalizar: (p) => io.to('olt_watchers').emit('pop_temperatura_normal', p),
 });
 
 // Contratações pendentes do site (eventos contratacoes:resumo e contratacoes:novo).
