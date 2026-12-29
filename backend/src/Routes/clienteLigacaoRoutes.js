@@ -6,6 +6,7 @@ import { criarServicoDiagnostico } from "../services/diagnosticoClienteService.j
 import { criarServicoRisco } from "../services/riscoCancelamentoService.js";
 import { estabilidadeDoContrato } from "../services/oltInsightsService.js";
 import { servicoRoteadorStaff } from "../services/roteadorStaffService.js";
+import { avisoQuedaDoCliente } from "../services/quedaClienteService.js";
 import { usuarioTemModulo } from "../services/funcoesService.js";
 
 /** Módulos de quem atende cliente: qualquer um deles libera a busca da ficha. */
@@ -21,6 +22,7 @@ export function criarRotasClienteLigacao({
     diagnostico = criarServicoDiagnostico({ ligacao: servico, olt: { estabilidadeDoContrato }, roteador: servicoRoteadorStaff }),
     risco = criarServicoRisco({ diagnostico }),
     podeBuscar = podeBuscarPadrao,
+    avisoQueda = avisoQuedaDoCliente,
 } = {}) {
     const router = Router();
     router.use(auth);
@@ -59,6 +61,14 @@ export function criarRotasClienteLigacao({
             res.setHeader("Cache-Control", "no-store");
             res.json(await diagnostico.diagnosticar(req.user.empresa_id, req.params.contrato, { comRoteador: req.query.roteador === "1" }));
         } catch (e) { falha(res, e, "Não foi possível diagnosticar o cliente agora."); }
+    });
+
+    // Há queda na rede atingindo este cliente, ou perto dele? Quem atende vê sem precisar de acesso à aba Rede (só a situação da área).
+    router.get("/queda/contrato/:contrato", async (req, res) => {
+        try {
+            res.setHeader("Cache-Control", "no-store");
+            res.json({ aviso: await avisoQueda(String(req.params.contrato).replace(/\D/g, "").slice(0, 20), String(req.query.bairro || "").slice(0, 80)) });
+        } catch (e) { falha(res, e, "Não foi possível conferir a rede agora."); }
     });
 
     // Selo de risco de cancelamento no cartão do cliente (sem leitura de roteador, rápido).

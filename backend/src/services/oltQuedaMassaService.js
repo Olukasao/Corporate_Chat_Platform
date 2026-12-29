@@ -231,6 +231,20 @@ const obterIndice = (agora) => {
 /** Quedas abertas agora, já descritas (para a tela e para quem entra depois). */
 export const quedasMassaAtivas = () => ultimaDescricao;
 
+/** Queda aberta que inclui o contrato (`membro`) ou, sem isso, uma na mesma caixa ou no mesmo bairro (`area`). */
+export const quedasDoContrato = (contrato, bairro = "") => {
+    const id = String(contrato ?? ""), l = indiceAtual?.porContrato.get(id);
+    const bairroSlug = slug(l?.bairro || bairro);
+    let membro = null, area = null;
+    for (const q of abertas.values()) {
+        const d = ultimaDescricao.find((x) => x.id === q.id);
+        if (!d) continue;
+        if (q.membros.has(id)) membro ??= d;
+        else if (q.tipo === "bairro" ? bairroSlug && q.chave === bairroSlug : l?.cto && q.chave === l.cto) area ??= d;
+    }
+    return { membro, area };
+};
+
 export const configSiteQuedas = (env = process.env) => {
     const token = String(env.MARKETING_FEED_TOKEN || "").trim();
     let url = String(env.REDE_QUEDAS_URL || "").trim();
