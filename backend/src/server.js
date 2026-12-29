@@ -39,6 +39,7 @@ import { iniciarMonitorNaoAutorizadas } from './services/oltNaoAutorizadasServic
 import { processarAfetados } from './services/oltQuedaMassaService.js';
 import { usuarioPodeVerRedeOlt } from './Routes/oltRoutes.js';
 import { iniciarMonitorZabbix } from './services/zabbixService.js';
+import { registrarMonitoramento } from './Routes/monitoramentoRoutes.js';
 import { dashboardRelay } from './services/dashboardRelayService.js';
 import { registrarWorkspace, registrarSom, removerWorkspace } from './services/workspacePresenceService.js';
 import { agendarPresenca as agendarPresencaEscritorio, avisarVisita as avisarVisitaEscritorio, definirFonteOnline, iniciarEscritorio } from './services/escritorioService.js';
@@ -114,6 +115,7 @@ const socketAllowedOrigins = Array.from(new Set([
 
 app.disable('x-powered-by');
 app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
+registrarMonitoramento(app);
 app.use(cors({
     credentials: true,
     origin(origin, callback) {

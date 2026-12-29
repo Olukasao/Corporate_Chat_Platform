@@ -27,6 +27,7 @@ import purchaseModuleRoutes, { userHasPurchasePermission } from "./purchaseModul
 import networkDiagnosticsRoutes from "./networkDiagnosticsRoutes.js";
 import oltRoutes from "./oltRoutes.js";
 import zabbixRoutes from "./zabbixRoutes.js";
+import monitoramentoRoutes from "./monitoramentoRoutes.js";
 import bmpRoutes from "./bmpRoutes.js";
 import rouletteRoutes from "./rouletteRoutes.js";
 import cursosRoutes from "./cursosRoutes.js";
@@ -18394,6 +18395,7 @@ route.use("/navegador", navegadorRoutes);
 route.use(networkDiagnosticsRoutes);
 route.use(oltRoutes);
 route.use(zabbixRoutes);
+route.use(monitoramentoRoutes);
 route.use(bmpRoutes);
 route.use(purchaseModuleRoutes);
 route.use("/roulette", rouletteRoutes);
