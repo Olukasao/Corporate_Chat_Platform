@@ -55,7 +55,16 @@ const resumoBruto = (e) => ({
     rxOlt: numero(e, "olt_rx"),
     ultimaQueda: texto(e, ["last_disconnection"]) || null,
     noArDesde: texto(e, ["uptime_since"]) || null,
+    apelido: texto(e, ["device_alias"]), // endereço, caixa e nome do cliente: uso interno
+    distancia: Number(e?.distance) > 0 ? Number(e.distance) : null,
 });
+
+/** Muitas leituras vêm sem a distância (ONU fora ou não medida): mantém a última conhecida da mesma ONU na mesma PON. Puro. */
+export const manterDistancias = (novos, antigos) => {
+    const chave = (e) => `${e.serie}|${e.olt}|${e.slot}|${e.pon}`;
+    const antes = new Map((antigos ?? []).filter((e) => e.distancia > 0).map((e) => [chave(e), e.distancia]));
+    return novos.map((e) => (e.distancia ? e : { ...e, distancia: antes.get(chave(e)) ?? null }));
+};
 
 const TTL_EQUIPAMENTOS_MS = 10 * 60_000;
 // Leitura antiga ainda serve na hora (com "atualizado há X") enquanto a nova é buscada em segundo plano.
@@ -86,7 +95,7 @@ const gravarEquipamentosNoDisco = (valor) => {
 const lerEquipamentosDaOlt = () => {
     cacheEquipamentos.pendente ??= (async () => {
         const brutos = await todasAsPaginas("/api/v2/ftth/equipment/list", {}, ["data", "equipment", "items", "results"], 1000);
-        const valor = { lidoEm: new Date().toISOString(), equipamentos: brutos.map((e) => equipamentoResumo(e)) };
+        const valor = { lidoEm: new Date().toISOString(), equipamentos: manterDistancias(brutos.map((e) => equipamentoResumo(e)), (cacheEquipamentos.valor ?? lerEquipamentosDoDisco())?.equipamentos) };
         cacheEquipamentos = { ate: Date.now() + TTL_EQUIPAMENTOS_MS, valor, pendente: null };
         gravarEquipamentosNoDisco(valor);
         return valor;

@@ -2,10 +2,10 @@
 // (fechado: administradores ou setores marcados em Admin > Funções).
 import { Router } from "express";
 import authMiddleware from "../middlewares/middleware.js";
-import { criarServicoInadimplencia, ErroInadimplencia } from "../services/inadimplenciaService.js";
+import { ErroInadimplencia, servicoInadimplencia } from "../services/inadimplenciaService.js";
 import { usuarioTemModulo } from "../services/funcoesService.js";
 
-export function criarRotasCobranca({ auth = authMiddleware, servico = criarServicoInadimplencia(), temModulo = usuarioTemModulo } = {}) {
+export function criarRotasCobranca({ auth = authMiddleware, servico = servicoInadimplencia, temModulo = usuarioTemModulo } = {}) {
     const router = Router();
     router.use(auth);
     router.use(async (req, res, next) => {

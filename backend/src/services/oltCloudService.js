@@ -266,21 +266,30 @@ export const equipamentosDoContrato = async (contrato) => {
     return listaDe(resposta, ["data", "equipment", "items", "results"]);
 };
 
-/** Todos os equipamentos de uma PON (online e afetados), sem dados de acesso do cliente. */
-export const listarEquipamentosDaPon = async (incidente) => {
+const listarBrutosDaPon = (incidente) => {
     const { slot, pon } = slotEPon(incidente);
     const filtros = slot && pon
         ? { olt_id: incidente.oltId, slot, pon }
         : { olt_id: incidente.oltId, pon_id: incidente.ponId || incidente.pon };
-    const brutos = await todasAsPaginas("/api/v2/ftth/equipment/list", filtros, ["data", "equipment", "items", "results"], 1000);
-    return brutos.map((e) => ({
-        contrato: texto(e, ["external_client_contract_id"]),
-        serie: texto(e, ["serial_number"]),
-        status: texto(e, ["status"]),
-        ultimaQueda: texto(e, ["last_disconnection"]) || null,
-        ultimaAtualizacao: texto(e, ["last_status_update"]) || null,
-    }));
+    return todasAsPaginas("/api/v2/ftth/equipment/list", filtros, ["data", "equipment", "items", "results"], 1000);
 };
+const resumoDaPon = (e) => ({
+    contrato: texto(e, ["external_client_contract_id"]),
+    serie: texto(e, ["serial_number"]),
+    status: texto(e, ["status"]),
+    ultimaQueda: texto(e, ["last_disconnection"]) || null,
+    ultimaAtualizacao: texto(e, ["last_status_update"]) || null,
+});
+
+/** Todos os equipamentos de uma PON (online e afetados), sem dados de acesso do cliente. */
+export const listarEquipamentosDaPon = async (incidente) => (await listarBrutosDaPon(incidente)).map(resumoDaPon);
+
+/** A PON inteira com o apelido (que traz a caixa e o nome do cliente) e a distância até a OLT: uso interno, não devolver para a tela. */
+export const equipamentosDaPonComApelido = async (incidente) => (await listarBrutosDaPon(incidente)).map((e) => ({
+    ...resumoDaPon(e),
+    apelido: texto(e, ["device_alias"]),
+    distancia: Number(e?.distance) > 0 ? Number(e.distance) : null,
+}));
 
 /** Equipamentos afetados (sem energia / LOSS) de uma PON; nunca os online. */
 export const listarEquipamentosOffline = async (incidente) =>

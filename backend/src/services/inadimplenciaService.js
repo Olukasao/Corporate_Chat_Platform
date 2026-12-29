@@ -195,5 +195,11 @@ export function criarServicoInadimplencia({
         };
     }
 
-    return { configurado, consultar, atualizar };
+    /** O que já foi lido, sem começar uma leitura nova. */
+    const espiar = () => ({ dados: pronto, atualizando: andamento ? { lidas: andamento.lidas, total: andamento.total, desde: andamento.iniciadoEm } : null, erro: ultimoErro });
+
+    return { configurado, consultar, atualizar, espiar };
 }
+
+/** A mesma leitura serve Clientes em atraso e o cadastro da OLT: são ~4 min de SGP. */
+export const servicoInadimplencia = criarServicoInadimplencia();
