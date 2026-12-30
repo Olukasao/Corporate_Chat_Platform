@@ -8,6 +8,7 @@ import { estabilidadeDoContrato } from "../services/oltInsightsService.js";
 import { servicoRoteadorStaff } from "../services/roteadorStaffService.js";
 import { avisoQuedaDoCliente } from "../services/quedaClienteService.js";
 import { criarServicoFichaRecados, MODULOS_FICHA, podeAbrirFicha } from "../services/fichaRecadosService.js";
+import { criarServicoFichaExtras } from "../services/fichaExtrasService.js";
 
 /** Módulos de quem atende cliente: qualquer um deles libera a busca da ficha. */
 export const MODULOS_BUSCA_CLIENTE = MODULOS_FICHA;
@@ -19,6 +20,7 @@ export function criarRotasClienteLigacao({
     risco = criarServicoRisco({ diagnostico }),
     podeBuscar = podeAbrirFicha,
     recados = criarServicoFichaRecados(),
+    extras = criarServicoFichaExtras(),
     avisoQueda = avisoQuedaDoCliente,
 } = {}) {
     const router = Router();
@@ -110,6 +112,19 @@ export function criarRotasClienteLigacao({
             res.json({ ok: true });
         } catch (e) { falha(res, e, "Não foi possível marcar o recado."); }
     });
+
+    // Segunda via, linha do tempo do contato e anotação da equipe: só para quem atende cliente.
+    const daFicha = (metodo, caminho, padrao, fazer) => router[metodo](caminho, async (req, res) => {
+        try {
+            res.setHeader("Cache-Control", "no-store");
+            if (!(await podeBuscar(req.user))) return res.status(403).json({ error: "Sua função não tem acesso à ficha do cliente." });
+            res.json(await fazer(req));
+        } catch (e) { falha(res, e, padrao); }
+    });
+    daFicha("get", "/faturas/contrato/:contrato", "Não foi possível buscar as faturas agora.", (req) => extras.faturas(req.params.contrato));
+    daFicha("get", "/linha-do-tempo/contrato/:contrato", "Não foi possível carregar o histórico agora.", (req) => extras.linhaDoTempo(req.user.empresa_id, req.params.contrato));
+    daFicha("get", "/anotacao/contrato/:contrato", "Não foi possível carregar a anotação agora.", (req) => extras.anotacao(req.user.empresa_id, req.params.contrato));
+    daFicha("put", "/anotacao/contrato/:contrato", "Não foi possível salvar a anotação agora.", (req) => extras.anotar(req.user, req.params.contrato, req.body));
 
     router.put("/vinculo", async (req, res) => {
         try {

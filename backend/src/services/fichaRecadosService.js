@@ -55,6 +55,8 @@ export function criarServicoFichaRecados({ db = dbPadrao, podeFicha = podeAbrirF
     const envios = new Map();
 
     return {
+        garantirTabelas: garantir,
+
         /** Pessoas e setores que podem receber (sem quem está enviando). */
         async destinos(empresaId, usuarioId) {
             const lista = (await pessoas(empresaId)).filter((u) => Number(u.id) !== Number(usuarioId));
