@@ -63,6 +63,7 @@ import escritorioRoutes from "./escritorioRoutes.js";
 import escritorioChatRoutes from "./escritorioChatRoutes.js";
 import navegadorRoutes, { criarRotasNavegadorAdmin } from "./navegadorRoutes.js";
 import { criarServicoSaude } from "../services/saudeService.js";
+import { sistemaSaude, vigiaCelular } from "../services/sistemaSaudeService.js";
 import { indiceTelefones } from "../services/indiceTelefonesService.js";
 import { configDoRelatorio, enviarRelatorio } from "../services/relatorioSemanalService.js";
 import { gravarConfig as gravarConfigIa, lerConfig as lerConfigIa } from "../services/iaAdminService.js";
@@ -16903,6 +16904,30 @@ route.get("/admin/saude", authMiddleware, requireAdmin, async (_req, res) => {
     } catch (err) {
         console.error("Erro no painel de saúde:", err?.message);
         res.status(500).json({ error: "Não foi possível verificar agora." });
+    }
+});
+
+// Servidor, cópias de segurança, temperatura e serviços (mesma tela).
+route.get("/admin/saude/sistema", authMiddleware, requireAdmin, async (_req, res) => {
+    try {
+        res.set("Cache-Control", "no-store").json({ ...(await sistemaSaude.verificar()), celular: vigiaCelular.situacao() });
+    } catch (err) {
+        console.error("Erro na saúde do sistema:", err?.message);
+        res.status(500).json({ error: "Não foi possível verificar o servidor agora." });
+    }
+});
+
+let ultimoTesteCelular = 0;
+route.post("/admin/saude/testar-celular", authMiddleware, requireAdmin, async (_req, res) => {
+    if (Date.now() - ultimoTesteCelular < 30_000) return res.status(429).json({ error: "Aguarde alguns segundos para testar de novo." });
+    ultimoTesteCelular = Date.now();
+    try {
+        const r = await vigiaCelular.testar();
+        if (!r.enviado) return res.status(409).json({ error: r.motivo });
+        res.json({ ok: true });
+    } catch (err) {
+        console.error("Erro no teste do aviso no celular:", err?.message);
+        res.status(502).json({ error: "O site não respondeu ao teste." });
     }
 });
 

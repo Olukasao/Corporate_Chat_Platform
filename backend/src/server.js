@@ -37,6 +37,7 @@ import { iniciarMonitorOlt, oltCloudConfigurada } from './services/oltCloudServi
 import { iniciarAquecimentoAnalises } from './services/oltInsightsService.js';
 import { iniciarMonitorNaoAutorizadas } from './services/oltNaoAutorizadasService.js';
 import { processarAfetados } from './services/oltQuedaMassaService.js';
+import { vigiaCelular } from './services/sistemaSaudeService.js';
 import { usuarioPodeVerRedeOlt } from './Routes/oltRoutes.js';
 import { iniciarAvisosZabbix } from './services/zabbixAvisosService.js';
 import { iniciarMonitorZabbix, ponsForaAgora } from './services/zabbixService.js';
@@ -443,6 +444,8 @@ if (!AMBIENTE_TESTE) iniciarMonitorZabbix({
     aoNormalizar: (p) => io.to('olt_watchers').emit('pop_temperatura_normal', p),
     aoMudarPons: (pons) => io.to('olt_watchers').emit('pons_fora', { pons }),
 });
+// "Estou vivo" para o site, que avisa no celular se este servidor parar.
+if (!AMBIENTE_TESTE) vigiaCelular.iniciar();
 // Os mesmos avisos que o Zabbix manda no Telegram.
 if (!AMBIENTE_TESTE) iniciarAvisosZabbix({ aoSurgir: (itens) => io.to('olt_watchers').emit('zabbix_avisos', { itens }) });
 
