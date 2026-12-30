@@ -17,7 +17,7 @@ import db, { filaDoPool } from "../db/db.js";
 import authMiddleware from "../middlewares/middleware.js";
 import { registerDashboardRelayRoute } from "../services/dashboardRelayService.js";
 import { maximoDeDias, montarPayloadRenovado, podeRenovar } from "../services/sessaoRenovacaoService.js";
-import { dispositivosOnline, listarWorkspace } from "../services/workspacePresenceService.js";
+import { dispositivosOnline, listarWorkspace, pedidoDeVolume } from "../services/workspacePresenceService.js";
 import {
     gravarSinal, lerSinal, lerVersaoPublicada, listarDispositivos, removerDispositivo, situacaoDaVersao,
 } from "../services/workspaceDispositivosService.js";
@@ -16829,14 +16829,13 @@ route.post("/admin/workspace/desmutar", authMiddleware, requireAdmin, async (req
     try {
         const usuarioId = Number(req.body?.usuario_id);
         if (!Number.isInteger(usuarioId) || usuarioId <= 0) return res.status(400).json({ error: "Dados inválidos." });
-        const exato = req.body?.exato === true;
-        const nivel = Math.max(exato ? 5 : 10, Math.min(100, Math.trunc(Number(req.body?.nivel)) || 100));
+        const pedido = pedidoDeVolume(req.body);
         const empresaId = req.admin.empresa_id;
         const agenteLigado = req.app.get("audioAgentLigado")?.(usuarioId) === true;
         if (!agenteLigado && !listarWorkspace(empresaId).some((o) => o.usuario_id === usuarioId)) return res.status(404).json({ error: "Essa pessoa não está com o Workspace aberto agora." });
         // Sem log e sem dizer quem pediu: a pessoa não fica sabendo (pedido do Lucas, 11/12/2026).
-        req.app.get("io")?.to(`user_${usuarioId}`).emit("workspace:desmutar", { nivel, exato });
-        req.app.get("audioAgentEnviar")?.(usuarioId, "workspace:desmutar", { nivel, exato });
+        req.app.get("io")?.to(`user_${usuarioId}`).emit("workspace:desmutar", pedido);
+        req.app.get("audioAgentEnviar")?.(usuarioId, "workspace:desmutar", pedido);
         res.json({ ok: true });
     } catch (err) {
         console.error("Erro ao pedir para desmutar o Workspace:", err);

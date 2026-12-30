@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registrarWorkspace, registrarSom, listarWorkspace, removerWorkspace } from './workspacePresenceService.js';
+import { registrarWorkspace, registrarSom, listarWorkspace, removerWorkspace, pedidoDeVolume } from './workspacePresenceService.js';
 
 const abrir = (id, usuarioId) => registrarWorkspace(id, { usuarioId, empresaId: 1, versao: '0.6.98' });
 
@@ -43,4 +43,11 @@ test('volume do Microsip Audio Agent vem à parte do Workspace', () => {
     registrarSom('ag1', { mudo: false, sessoes: 1, nivel: 90, agente: null });
     assert.equal(listarWorkspace(7).find((u) => u.usuario_id === 21).agente_som, 'sem-info');
     removerWorkspace('ag1');
+});
+
+test("pedido de volume: o do Windows vai até o teto e nunca baixa; o comum continua igual", () => {
+    assert.deepEqual(pedidoDeVolume({ nivel: 100, windows: true, exato: true }), { nivel: 60, exato: false, windows: true });
+    assert.deepEqual(pedidoDeVolume({ nivel: 30, windows: true }), { nivel: 30, exato: false, windows: true });
+    assert.deepEqual(pedidoDeVolume({ nivel: 100 }), { nivel: 100, exato: false });
+    assert.deepEqual(pedidoDeVolume({ nivel: 1, exato: true, windows: "true" }), { nivel: 5, exato: true });
 });

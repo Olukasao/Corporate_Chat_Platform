@@ -76,3 +76,14 @@ export function compararVersao(a, b) {
     for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
     return 0;
 }
+
+/** Teto do volume geral do Windows no pedido para uma pessoa: ele vale para tudo no PC, inclusive fone no ouvido. */
+export const VOLUME_WINDOWS_MAXIMO = 60;
+
+/** Pedido de volume do Admin para uma pessoa -> o que vai para o app. `windows` só sobe (nunca "exato") e respeita o teto. */
+export function pedidoDeVolume({ nivel, exato, windows } = {}) {
+    const geral = windows === true;
+    const ex = !geral && exato === true;
+    const n = Math.max(ex ? 5 : 10, Math.min(geral ? VOLUME_WINDOWS_MAXIMO : 100, Math.trunc(Number(nivel)) || 100));
+    return geral ? { nivel: n, exato: false, windows: true } : { nivel: n, exato: ex };
+}
