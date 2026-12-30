@@ -7,21 +7,18 @@ import { criarServicoRisco } from "../services/riscoCancelamentoService.js";
 import { estabilidadeDoContrato } from "../services/oltInsightsService.js";
 import { servicoRoteadorStaff } from "../services/roteadorStaffService.js";
 import { avisoQuedaDoCliente } from "../services/quedaClienteService.js";
-import { usuarioTemModulo } from "../services/funcoesService.js";
+import { criarServicoFichaRecados, MODULOS_FICHA, podeAbrirFicha } from "../services/fichaRecadosService.js";
 
 /** Módulos de quem atende cliente: qualquer um deles libera a busca da ficha. */
-export const MODULOS_BUSCA_CLIENTE = ["chamados", "atendimento", "rede", "agenda", "cobranca", "contratacoes", "roteador"];
-const podeBuscarPadrao = async (usuario) => {
-    for (const m of MODULOS_BUSCA_CLIENTE) if (await usuarioTemModulo(usuario, m)) return true;
-    return false;
-};
+export const MODULOS_BUSCA_CLIENTE = MODULOS_FICHA;
 
 export function criarRotasClienteLigacao({
     auth = authMiddleware,
     servico = criarServicoClienteLigacao(),
     diagnostico = criarServicoDiagnostico({ ligacao: servico, olt: { estabilidadeDoContrato }, roteador: servicoRoteadorStaff }),
     risco = criarServicoRisco({ diagnostico }),
-    podeBuscar = podeBuscarPadrao,
+    podeBuscar = podeAbrirFicha,
+    recados = criarServicoFichaRecados(),
     avisoQueda = avisoQuedaDoCliente,
 } = {}) {
     const router = Router();
@@ -85,6 +82,33 @@ export function criarRotasClienteLigacao({
             res.setHeader("Cache-Control", "no-store");
             res.json(risco.listar(req.user.empresa_id, { forcar: req.query.atualizar === "1" }));
         } catch (e) { falha(res, e, "Não foi possível carregar a lista de risco."); }
+    });
+
+    // "Enviar para alguém": recado curto com a ficha do cliente, para uma pessoa ou um setor.
+    router.get("/recados/destinos", async (req, res) => {
+        try {
+            res.setHeader("Cache-Control", "no-store");
+            if (!(await podeBuscar(req.user))) return res.status(403).json({ error: "Sua função não tem acesso à ficha do cliente." });
+            res.json(await recados.destinos(req.user.empresa_id, req.user.id));
+        } catch (e) { falha(res, e, "Não foi possível carregar a equipe agora."); }
+    });
+    router.post("/recados", async (req, res) => {
+        try {
+            if (!(await podeBuscar(req.user))) return res.status(403).json({ error: "Sua função não tem acesso à ficha do cliente." });
+            res.json(await recados.enviar(req.user, req.body, req.app?.get?.("io")));
+        } catch (e) { falha(res, e, "Não foi possível enviar o recado agora."); }
+    });
+    router.get("/recados/pendentes", async (req, res) => {
+        try {
+            res.setHeader("Cache-Control", "no-store");
+            res.json({ itens: await recados.pendentes(req.user) });
+        } catch (e) { falha(res, e, "Não foi possível carregar os recados."); }
+    });
+    router.post("/recados/:id/visto", async (req, res) => {
+        try {
+            await recados.visto(req.user, req.params.id);
+            res.json({ ok: true });
+        } catch (e) { falha(res, e, "Não foi possível marcar o recado."); }
     });
 
     router.put("/vinculo", async (req, res) => {
